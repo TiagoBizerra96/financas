@@ -105,7 +105,8 @@
     rodando = true; deNovo = false;
     const envia = sujo || forcar; sujo = false;
     try {
-      const planilha = await acharPlanilha();
+      const semPl = App.planilhaDesligada();
+      const planilha = semPl ? null : await acharPlanilha();
       const dados = await acharDados(planilha);
       // 1) dados do outro aparelho
       if (forcar || dados.version !== versoes.dados) {
@@ -119,7 +120,7 @@
       try { await lerOpenFinance(forcar); } catch (e) { console.warn('Open Finance', e); }
       // 2) planilha: traz o que mudou nela
       let bytes = null;
-      if (forcar || planilha.version !== versoes.planilha || envia) {
+      if (!semPl && (forcar || planilha.version !== versoes.planilha || envia)) {
         bytes = await G.baixar(planilha.id);
         const wb = XLSX.read(bytes, { type: 'array' });
         const res = App.Importer.analisar(wb, App.store.getMeta('opcoesImportacao', {}) || {});
@@ -132,7 +133,7 @@
         versoes.planilha = planilha.version;
       }
       // 3) grava na planilha o que mudou no painel
-      if (bytes && App.store.getMeta('gravarNaPlanilha', true) !== false && planilha.capabilities && planilha.capabilities.canEdit !== false) {
+      if (!semPl && bytes && App.store.getMeta('gravarNaPlanilha', true) !== false && planilha.capabilities && planilha.capabilities.canEdit !== false) {
         const out = await App.Writer.gerar(bytes);
         if (out) {
           const r = await G.enviar(planilha.id, new Blob([out.bytes], { type: XLSX_MIME }), XLSX_MIME);
@@ -149,6 +150,7 @@
         versoes.dados = r.version; sujoDados = false;
       }
       ultimo = Date.now(); erro = null;
+      if (App.recorrentes) App.recorrentes.gerar().catch((e) => console.warn('contas fixas', e));
     } catch (e) {
       console.error(e); erro = e.message || String(e);
       if (e.precisaLogin) { erro = null; if (!G.jaEntrou()) { ativa = false; App.render(); } }
@@ -175,8 +177,9 @@
     sincronizar: () => ciclo(true),
     async trocarPlanilha(id, nome) { await salvarCfg({ planilhaId: id, planilhaNome: nome }); versoes.planilha = null; await ciclo(true); },
     async compartilhar(email) {
-      const c = cfg(); if (!c.dadosId || !c.planilhaId) throw new Error('Sincronize uma vez antes de compartilhar.');
-      await G.compartilhar(c.dadosId, email); await G.compartilhar(c.planilhaId, email);
+      const c = cfg(); if (!c.dadosId) throw new Error('Sincronize uma vez antes de compartilhar.');
+      await G.compartilhar(c.dadosId, email);
+      if (c.planilhaId && !App.planilhaDesligada()) await G.compartilhar(c.planilhaId, email);
       if (c.ofId) { try { await G.compartilhar(c.ofId, email); } catch (e) { console.warn(e); } }
     },
     buscarPlanilhas: () => G.buscar("trashed = false and mimeType = '" + XLSX_MIME + "'"),

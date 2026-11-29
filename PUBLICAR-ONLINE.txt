@@ -96,8 +96,10 @@ Como funciona no dia a dia
 - Se os dois mexerem ao mesmo tempo em itens diferentes, as duas mudanças ficam.
   No MESMO item, vale a alteração mais recente.
 - Sem internet o app abre e funciona com os dados do aparelho; sincroniza quando voltar.
-- Por segurança o Google pede para entrar de novo de vez em quando (a sessão dura ~1 hora
-  com o app aberto). Basta tocar em "Entrar com Google" — leva 2 segundos.
+- Login: depois da primeira vez, o app se reconecta sozinho. O acesso do Google dura ~1 hora;
+  enquanto vocês usam, ele renova automaticamente, e se o app ficou fechado mais tempo,
+  o primeiro toque na tela reconecta (pode piscar uma janelinha do Google por um instante).
+  Se o navegador bloquear essa janelinha, libere pop-ups para o site.
 - Não apague nem renomeie o arquivo "... dados do painel (não apagar).json" no Drive.
 - O botão "Atualizar planilha" no topo força uma sincronização na hora.
 

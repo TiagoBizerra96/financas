@@ -7,7 +7,7 @@
 
   function padrao() {
     const st = App.store.state;
-    const ativos = st.cartoes.filter((c) => c.tipo !== 'emprestimo').map((c) => ({ c, r: F.resumoCartao(c) })).sort((a, b) => b.r.saldoPrevisto - a.r.saldoPrevisto);
+    const ativos = st.cartoes.filter((c) => c.tipo !== 'emprestimo' && !c.encerrado).map((c) => ({ c, r: F.resumoCartao(c) })).sort((a, b) => b.r.saldoPrevisto - a.r.saldoPrevisto);
     const c0 = ativos[0] ? ativos[0].c : null;
     return { modo: 'operadora', cartaoId: c0 ? c0.id : '', totalPagar: '', recebido: '', descontoPct: '', valor: '', parcelas: '', taxa: c0 && c0.taxaJuros != null ? String(c0.taxaJuros).replace('.', ',') : '', tarifa: '',
       mesRecebe: U.mesAtual(), primeiraParcela: U.mesAdd(U.mesAtual(), 1), entraComoReceita: true, descricao: '' };
@@ -76,7 +76,7 @@
   App.views.simcartao = {
     render(view) {
       const st = App.store.state;
-      const cartoes = st.cartoes.filter((c) => c.tipo !== 'emprestimo').sort((a, b) => a.nome.localeCompare(b.nome));
+      const cartoes = st.cartoes.filter((c) => c.tipo !== 'emprestimo' && !c.encerrado).sort((a, b) => a.nome.localeCompare(b.nome));
       if (!cartoes.length) { view.innerHTML = ui.semDados(); return; }
       if (!cfg || !cartoes.some((c) => c.id === cfg.cartaoId)) cfg = Object.assign(padrao(), cfg && cartoes.some((c) => c.id === cfg.cartaoId) ? cfg : {});
       const card = st.cartoes.find((c) => c.id === cfg.cartaoId);

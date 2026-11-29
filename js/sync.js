@@ -19,7 +19,7 @@
       : 'planilha vinculada (clique em Atualizar planilha para reconectar)') : ''),
 
     async iniciar() {
-      if (!sync.suportado()) return;
+      if (!sync.suportado() || (App.planilhaDesligada && App.planilhaDesligada())) return;
       handle = App.store.getMeta('arquivoVinculado', null);
       if (!handle || typeof handle.queryPermission !== 'function') { handle = null; return; }
       try {
@@ -57,7 +57,7 @@
     },
     /** Confere se o arquivo mudou; se mudou (ou forçar), lê e aplica as diferenças. */
     async verificar(forcar) {
-      if (!handle || !ativo || verificando) return;
+      if (!handle || !ativo || verificando || App.planilhaDesligada()) return;
       verificando = true;
       try {
         const f = await handle.getFile();
@@ -88,6 +88,7 @@
   }
   /** Grava as mudanças do painel na planilha. Antes, traz o que mudou no arquivo, para nunca sobrescrever uma edição feita fora. */
   sync.gravar = async (avisar) => {
+    if (App.planilhaDesligada()) return;
     if (!handle || !ativo || !podeGravar || !sync.gravacaoLigada()) { if (avisar) ui.toast('Vincule a planilha em Configurações para gravar nela.', 'bad'); return; }
     if (gravando || verificando) { pendente = true; return; }
     gravando = true; pendente = false;
@@ -137,6 +138,6 @@
   function parar() { ativo = false; clearInterval(timer); }
   window.addEventListener('focus', () => { if (ativo) sync.verificar(false); });
   // Cada mudança no painel agenda uma gravação na planilha
-  document.addEventListener('DOMContentLoaded', () => App.store.onChange((what) => { if (what !== 'restore' && ativo && podeGravar && sync.gravacaoLigada() && !verificando) agendarGravacao(); }));
+  document.addEventListener('DOMContentLoaded', () => App.store.onChange((what) => { if (what !== 'restore' && !App.planilhaDesligada() && ativo && podeGravar && sync.gravacaoLigada() && !verificando) agendarGravacao(); }));
   App.sync = sync;
 })(window.App = window.App || {});

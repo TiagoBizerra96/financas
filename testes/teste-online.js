@@ -138,13 +138,29 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   for (let R = rng.s.r; R <= rng.e.r && !alvo; R++) { const c = abaPF[XLSX.utils.encode_cell({ r: R, c: 0 })] || abaPF[XLSX.utils.encode_cell({ r: R, c: 1 })]; if (c && /^g[aá]s$/i.test(String(c.v).trim())) alvo = R; }
   ok('achei a linha do Gás na planilha para editar', alvo !== null);
 
+  // Planilha desligada: o ciclo não lê nem grava a planilha; contas fixas chegam no outro aparelho
+  await t.evaluate(async () => { await App.store.setMeta('semPlanilha', { desde: App.U.hojeISO() }); await App.recorrentes.salvar({ id: 'fx1', tipo: 'despesa', descricao: 'Academia', chave: 'Academia', valor: 99, dia: 5, categoria: 'Outros', inicio: App.U.mesAtual(), fim: null, ativa: true }); });
+  const nLog = log.length, vPl = drive.pl.version; await espera(4000); await t.evaluate(() => App.nuvem.sincronizar()); await t.waitForTimeout(800);
+  ok('sem planilha: não baixa nem grava a planilha', !log.slice(nLog).some((x) => /\/files\/pl$/.test(x) && /PATCH/.test(x)) && drive.pl.version === vPl && !log.slice(nLog).some((x) => x === 'GET /drive/v3/files/pl'));
+  await ia.evaluate(() => App.nuvem.sincronizar()); await ia.waitForTimeout(1000);
+  ok('outro aparelho recebe "planilha desligada" e a conta fixa com os meses', await ia.evaluate(() => App.planilhaDesligada() && App.store.state.lancamentos.filter((l) => l.recorrenteId === 'fx1').length === 13));
   // compartilhar
   await t.goto(BASE + '#config'); await t.waitForTimeout(500);
   ok('Configurações mostra a seção Online conectada', /Conectado como tiago@exemplo\.com/.test(await T(t, '#view')));
   await t.click('#btnCompartilhar'); await t.fill('#emailComp', 'iasmym@exemplo.com'); await t.click('.modal-foot .btn.primary'); await t.waitForTimeout(600);
-  ok('compartilhou planilha e dados com a Iasmym (writer)', perms.length === 2 && perms.every((x) => x.role === 'writer' && x.emailAddress === 'iasmym@exemplo.com'));
+  ok('compartilhou os dados com a Iasmym (planilha desligada: só o arquivo de dados)', perms.length === 1 && perms.every((x) => x.role === 'writer' && x.emailAddress === 'iasmym@exemplo.com'));
   await t.screenshot({ path: 'online-config.png', clip: { x: 260, y: 60, width: 1100, height: 420 } });
 
+  // Login automático
+  await t.goto(BASE + '#contas'); await t.reload(); await t.waitForTimeout(1500);
+  ok('recarregar o app: continua conectado, sem aviso de login', !(await t.$('[data-entrar-google]')) && await t.evaluate(() => App.nuvem.ativa()));
+  await t.evaluate(() => { const s = JSON.parse(localStorage.getItem('financas.sessao')); s.expira = Date.now() - 1000; localStorage.setItem('financas.sessao', JSON.stringify(s)); });
+  await t.reload(); await t.waitForTimeout(1200);
+  ok('acesso expirado: não aparece o aviso de "Entre com sua conta Google"', !(await t.$('[data-entrar-google]')) && !/Entre com sua conta Google/i.test(await T(t, '#view')));
+  ok('rodapé avisa que reconecta no próximo toque', /reconecta ao Google no próximo toque/.test(await T(t, '#syncInfo')));
+  const vAntes = drive[dados.id].version;
+  await t.click('h1'); await t.waitForTimeout(1500);
+  ok('primeiro toque na tela reconecta sozinho e sincroniza', await t.evaluate(() => App.nuvem.ativa()) && /online como tiago/.test(await T(t, '#syncInfo')));
   // PWA
   const man = await t.evaluate(() => fetch('manifest.webmanifest').then((r) => r.json()));
   ok('manifest com ícones 192/512 e display standalone', man.display === 'standalone' && man.icons.length >= 3);

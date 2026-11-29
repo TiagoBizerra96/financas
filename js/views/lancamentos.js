@@ -25,7 +25,7 @@
       ui.field('Forma de pagamento', ui.select('formaPagamento', [''].concat(FORMAS), l.formaPagamento || '')) +
       (novo ? ui.field('Parcelas', ui.select('parcelasCompra', Array.from({ length: 24 }, (_, i) => ({ v: i + 1, t: i ? (i + 1) + '× sem juros' : 'À vista (1×)' })), 1), '', 'f-compra') +
         ui.field('1ª parcela na fatura de', ui.select('faturaInicial', mesesFat.map((m) => ({ v: m, t: U.mesLongo(m) })), U.mesAdd(U.mesAtual(), 1)), 'Depois do fechamento, a compra cai na fatura seguinte', 'f-compra') : '') +
-      ui.field('Cartão utilizado', ui.select('cartaoId', [{ v: '', t: '— nenhum —' }].concat(st.cartoes.slice().sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => ({ v: c.id, t: c.nome }))), l.cartaoId || ''), '', 'f-cartao') +
+      ui.field('Cartão utilizado', ui.select('cartaoId', [{ v: '', t: '— nenhum —' }].concat(st.cartoes.filter((c) => !c.encerrado || c.id === l.cartaoId).sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => ({ v: c.id, t: c.nome }))), l.cartaoId || ''), '', 'f-cartao') +
       (!l.id ? ui.field('Repetir', ui.select('repetir', [{ v: '1', t: 'Só este mês' }].concat([2, 3, 6, 12].map((n) => ({ v: n, t: 'Por ' + n + ' meses' }))), '1'), 'Cria um lançamento por mês', 'f-repetir') : '') +
       (novo ? '<p class="hint full" id="dicaForma"></p>' : '') +
       ui.field('Observações', '<textarea name="observacoes">' + U.esc(l.observacoes || '') + '</textarea>', '', 'full') + '</div>' +
@@ -79,7 +79,9 @@
     return { o, repetir: +v.repetir || 1, parcelasCompra: +v.parcelasCompra || 1, faturaInicial: v.faturaInicial, compraCartao: !base.id || !App.store.state.lancamentos.some((x) => x.id === base.id) ? (v.formaPagamento === 'Cartão de crédito' && v.tipo === 'despesa' && !!v.parcelasCompra) : false, cartaoSel: v.cartaoId };
   }
 
-  App.editarLancamento = (l) => ui.modal({ titulo: l ? 'Editar lançamento' : 'Novo lançamento', corpo: form(l), aoAbrir: ligarForm, botoes: [{ texto: 'Cancelar' },
+  App.editarLancamento = (l) => ui.modal({ titulo: l ? 'Editar lançamento' : 'Novo lançamento', corpo: form(l), aoAbrir: ligarForm, botoes: [
+    ...(l && !l.cartaoId ? [{ texto: l.tipo === 'receita' ? 'Parar de receber…' : 'Parar de pagar…', classe: 'danger', acao: async () => ((await App.pararDePagar(l)) ? undefined : false) }] : []),
+    { texto: 'Cancelar' },
     { texto: 'Salvar', classe: 'primary', acao: async (m) => {
       const r = validar(m, l || { id: 'lan-' + U.uid(), origem: 'manual', criadoEm: Date.now() }); if (!r) return false;
       let itens = [r.o];

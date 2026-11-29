@@ -300,7 +300,7 @@
       'O banco atualiza o Open Finance cerca de uma vez por dia.' + (ult ? ' Última leitura: ' + ult.novos + ' novas, ' + ult.alterados + ' atualizadas, ' + ult.removidos + ' removidas.' : '') + '</p>';
     h += '<label class="check" style="margin:4px 0 8px"><input type="checkbox" id="ofMarcarPagas"' + (App.store.getMeta('ofMarcarPagas', true) !== false ? ' checked' : '') + '> Marcar a fatura como paga quando o banco informar o pagamento (pagamento menor que a fatura fica como parcial)</label>';
     if ((dados.erros || []).length) h += '<div class="banner warn">' + ui.icon('alert') + '<div><b>Avisos da última busca no banco</b>' + dados.erros.map(U.esc).join('<br>') + '</div></div>';
-    const opts = [{ v: '', t: '— escolher —' }, { v: 'ignorar', t: 'Não lançar (ignorar este cartão)' }].concat(st.cartoes.filter((c) => !c.inativo).sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => ({ v: c.id, t: c.nome })));
+    const opts = [{ v: '', t: '— escolher —' }, { v: 'ignorar', t: 'Não lançar (ignorar este cartão)' }].concat(st.cartoes.filter((c) => !c.encerrado).sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => ({ v: c.id, t: c.nome })));
     (dados.contas || []).forEach((c) => {
       const mp = mapa[c.id] || {};
       const sel = mp.cartaoId || (mp.ignorar ? 'ignorar' : '');
@@ -308,7 +308,7 @@
       h += '<div class="of-conta" style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px">' +
         '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap"><div><b>' + U.esc(c.banco) + ' — ' + U.esc(c.nome) + '</b>' + (c.numero ? ' <span class="hint">final ' + U.esc(c.numero) + '</span>' : '') +
         '<div class="hint">' + (c.limite != null ? 'limite ' + U.brl(c.limite) + (c.disponivel != null ? ' · disponível ' + U.brl(c.disponivel) : '') : '') + (c.fechamento ? ' · fecha ' + U.dataBR(c.fechamento) : '') + (c.vencimento ? ' · vence ' + U.dataBR(c.vencimento) : '') + '</div></div>' +
-        (sel && sel !== 'ignorar' ? '<span class="pill good">lançando</span>' : sel === 'ignorar' ? '<span class="pill">ignorado</span>' : '<span class="pill warn">associe a um cartão</span>') + '</div>' +
+        (c.desatualizado ? '<span class="pill warn" title="O banco não respondeu na última busca; vale a leitura anterior até a próxima busca dar certo.">última leitura (banco não respondeu)</span> ' : '') + (sel && sel !== 'ignorar' ? '<span class="pill good">lançando</span>' : sel === 'ignorar' ? '<span class="pill">ignorado</span>' : '<span class="pill warn">associe a um cartão</span>') + '</div>' +
         '<div class="form-grid" style="margin-top:8px"><label class="field"><span>Cartão no painel</span>' + ui.select('ofCard-' + c.id, opts, sel || sug) + '</label>' +
         '<label class="field"><span>Lançar compras a partir de</span><input type="date" name="ofDesde-' + c.id + '" value="' + (mp.desde || U.hojeISO()) + '"' + (mp.modo === 'banco' ? ' disabled' : '') + '></label>' +
         '<label class="field" style="grid-column:1/-1"><span>Valor da fatura</span>' + ui.select('ofModo-' + c.id, [{ v: 'novas', t: 'Planilha + compras novas do banco (a partir da data acima)' }, { v: 'banco', t: 'Fatura inteira pelo banco (substitui o valor da planilha a partir da fatura em aberto)' }], mp.modo || 'novas') + '</label></div>' +

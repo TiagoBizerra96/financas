@@ -125,6 +125,20 @@
   }
 
 
+
+  /* ---------- planilha ligada / desligada ---------- */
+  function secaoPlanilha() {
+    if (App.planilhaDesligada()) {
+      const d = App.store.getMeta('semPlanilha');
+      return '<section class="panel"><div class="panel-head"><h2 style="margin:0">Lançamentos só no sistema</h2><span class="pill good">planilha desligada</span></div>' +
+        '<p class="prose small">Desde ' + U.dataBR(d.desde) + ' o sistema não lê nem grava a planilha. Tudo é lançado aqui, e as contas que se repetem ficam em <a href="#fixas">Contas fixas</a>. ' +
+        'Para ter uma cópia em Excel, use "Exportar para Excel" abaixo.</p>' +
+        '<div class="actions" style="justify-content:flex-start"><a class="btn primary" href="#fixas">Contas fixas</a><button class="btn" id="btnReligar">Religar a planilha</button></div></section>';
+    }
+    return '<section class="panel"><h2>Lançar só no sistema</h2><p class="prose small">Vocês podem parar de usar a planilha: tudo o que já está aqui continua, e daqui pra frente os lançamentos são feitos só no sistema. ' +
+      'As contas que se repetem todo mês viram <b>contas fixas</b>, criadas sozinhas para os próximos 12 meses.</p>' +
+      '<div class="actions" style="justify-content:flex-start"><button class="btn primary" id="btnDesligarPlanilha">Desligar a planilha…</button></div></section>';
+  }
   /* ---------- seção Online (Google Drive) ---------- */
   function secaoOnline() {
     const N = App.nuvem, G = App.google; if (!N) return '';
@@ -189,7 +203,8 @@
       const ign = App.store.getMeta('importIgnorados', []);
       const sync = App.sync;
       const usos = U.groupBy(st.lancamentos, (l) => l.categoria);
-      view.innerHTML = secaoOnline() +
+      view.innerHTML = secaoOnline() + secaoPlanilha() +
+        '<div' + (App.planilhaDesligada() ? ' hidden' : '') + '>' +
         '<div class="grid g2">' +
         '<section class="panel"><h2>Importar planilha Excel</h2><p class="prose small">Escolha o arquivo <b>PLANILHA FINANCEIRA - IASMYM E TIAGO.xlsx</b> (ou uma versão atualizada). Antes de gravar, você vê o que mudou e a conferência com os totais da planilha. Importar de novo não duplica nada.</p>' +
         '<input type="file" id="arqImport" accept=".xlsx,.xlsm,.xls" hidden><button class="btn primary" id="btnImport">' + ui.icon('upload') + 'Escolher planilha</button>' +
@@ -223,6 +238,7 @@
         '<p><b>Atenção:</b> não vincule um arquivo da pasta Downloads. Uma cópia baixada não recebe as alterações feitas no Drive, e o que o painel gravar nela não sobe para o Drive.</p>' +
         '<p>Sem o Drive para computador: baixe a planilha (Arquivo → Fazer download → Microsoft Excel) e use "Escolher planilha". Nesse caso o painel só lê; para levar as mudanças do painel, use "Exportar para Excel".</p></div></details></section></div>' +
 
+        '</div>' +
         '<div class="grid g2"><section class="panel"><h2>Exportar e fazer backup</h2><div class="actions" style="justify-content:flex-start;flex-wrap:wrap">' +
         '<button class="btn" id="btnExport"' + (st.lancamentos.length ? '' : ' disabled') + '>' + ui.icon('download') + 'Exportar para Excel</button>' +
         '<button class="btn" id="btnBackup">' + ui.icon('download') + 'Baixar backup</button>' +
@@ -250,6 +266,7 @@
       const q = (s) => view.querySelector(s);
       q('#btnImport').addEventListener('click', () => q('#arqImport').click());
       ligarOnline(view);
+      { const b1 = view.querySelector('#btnDesligarPlanilha'); if (b1) b1.addEventListener('click', () => App.desligarPlanilha()); const b2 = view.querySelector('#btnReligar'); if (b2) b2.addEventListener('click', () => App.religarPlanilha()); }
       q('#arqImport').addEventListener('change', async (e) => {
         const f = e.target.files[0]; e.target.value = ''; if (!f) return;
         try { const wb = await App.Importer.lerArquivo(f); App.abrirPreviaImportacao(wb, f.name); }

@@ -3,7 +3,7 @@
   'use strict';
   const U = App.U, ui = App.ui;
   App.views = App.views || {};
-  const TITULOS = { dashboard: 'Dashboard', mensal: 'Análise mensal', contas: 'Contas a pagar', cartoes: 'Cartões e empréstimos', faturas: 'Faturas dos cartões', agenda: 'Pagamentos por data', dividas: 'Simulador de dívidas',
+  const TITULOS = { dashboard: 'Dashboard', mensal: 'Análise mensal', contas: 'Contas a pagar', cartoes: 'Cartões e empréstimos', faturas: 'Faturas dos cartões', agenda: 'Pagamentos por data', fixas: 'Contas fixas', dividas: 'Simulador de dívidas',
     simulador: 'Simulador financeiro', simcartao: 'Simulador de cartão de crédito', lancamentos: 'Contas e despesas', projecao: 'Projeção anual', config: 'Configurações' };
   App.sel = { mes: null };
   let rotaAtual = null;
@@ -34,7 +34,8 @@
       // Botão "Atualizar planilha" em todas as telas
       if (nome !== 'config') {
         const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.id = 'btnAtualizarPlanilha';
-        b.innerHTML = ui.icon('refresh') + 'Atualizar planilha'; b.title = 'Lê a planilha de novo e aplica só o que mudou';
+        const semPl = App.planilhaDesligada && App.planilhaDesligada();
+        b.innerHTML = ui.icon('refresh') + (semPl ? 'Sincronizar' : 'Atualizar planilha'); b.title = semPl ? 'Busca agora as mudanças do outro aparelho e do Open Finance' : 'Lê a planilha de novo e aplica só o que mudou';
         b.addEventListener('click', App.atualizarPlanilha); acoes.insertBefore(b, acoes.firstChild);
       }
     }
@@ -54,11 +55,16 @@
     const vinc = emNuvem ? N.status() : App.sync && App.sync.status();
     const gr = App.store.ultimaGravacao;
     el.innerHTML = '<div>✓ Tudo é salvo automaticamente ' + (emNuvem && N.ativa() ? 'neste aparelho e no Google Drive' : 'neste navegador') + (gr ? ' (última alteração às ' + new Date(gr).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ')' : '') + '</div>' +
-      '<div style="margin-top:4px">' + (ult ? 'Planilha importada em ' + U.dataHoraBR(ult.quando) : 'Nenhuma planilha importada') + (vinc ? ' · ' + U.esc(vinc) : '') + '</div>';
+      '<div style="margin-top:4px">' + (App.planilhaDesligada() ? 'Lançamentos só no sistema (planilha desligada em ' + U.dataBR(App.store.getMeta('semPlanilha').desde) + ')' : ult ? 'Planilha importada em ' + U.dataHoraBR(ult.quando) : 'Nenhuma planilha importada') + (vinc ? ' · ' + U.esc(vinc) : '') + '</div>';
   }
   /** Atualiza a partir da planilha: arquivo vinculado (Chrome/Edge) ou escolher o arquivo de novo. */
   App.atualizarPlanilha = async () => {
     const N = App.nuvem;
+    if (App.planilhaDesligada()) {
+      if (N && N.configurado()) { if (!N.ativa()) await N.entrar(); else { await N.sincronizar(); ui.toast('Sincronizado com o Google Drive.', 'good'); } }
+      else ui.toast('A planilha está desligada: tudo fica salvo neste aparelho (faça backups em Configurações).', 'good', 6000);
+      return;
+    }
     if (N && N.configurado()) { if (!N.ativa()) await N.entrar(); else { await N.sincronizar(); ui.toast('Sincronizado com o Google Drive.', 'good'); } return; }
     const s = App.sync;
     if (s && s.suportado() && s.nome()) { if (!s.ativo()) await s.reconectar(); else await s.verificar(true); return; }
@@ -80,7 +86,8 @@
       else if (N.erro()) h += '<div class="banner bad">' + ui.icon('alert') + '<div><b>Problema ao sincronizar com o Drive</b>' + U.esc(N.erro()) + ' <button class="btn sm" data-sync-nuvem style="margin-left:6px">Tentar de novo</button></div></div>';
       return h;
     }
-    if (s && s.nome() && !s.ativo() && s.suportado()) h += '<div class="banner warn">' + ui.icon('link') + '<div><b>A planilha vinculada precisa ser reconectada</b>O navegador pede permissão de novo a cada vez que abre. Clique em "Atualizar planilha" no topo para reconectar e trazer as alterações.</div></div>';
+    if (App.planilhaDesligada()) { /* planilha desligada: sem avisos de planilha */ }
+    else if (s && s.nome() && !s.ativo() && s.suportado()) h += '<div class="banner warn">' + ui.icon('link') + '<div><b>A planilha vinculada precisa ser reconectada</b>O navegador pede permissão de novo a cada vez que abre. Clique em "Atualizar planilha" no topo para reconectar e trazer as alterações.</div></div>';
     else if (!(s && s.ativo())) h += '<div class="banner info">' + ui.icon('refresh') + '<div><b>Painel e planilha ainda não estão sincronizados</b>' +
       (ult ? 'Os dados aqui são da importação de ' + U.dataHoraBR(ult.quando) + '. ' : '') + 'Para as mudanças irem e voltarem sozinhas, vincule a planilha da pasta do Google Drive para computador em <a href="#config">Configurações</a>. ' +
       'Sem isso, use "Atualizar planilha" no topo com a planilha baixada do Drive.</div></div>';
@@ -136,6 +143,7 @@
       .observe(document.getElementById('modalRoot'), { childList: true });
     window.addEventListener('hashchange', render);
     render();
+    if (App.recorrentes) App.recorrentes.gerar().catch((e) => console.warn('contas fixas', e));
     if (App.nuvem && App.nuvem.configurado()) App.nuvem.iniciar();
     else if (App.sync) App.sync.iniciar();
     registrarSW();

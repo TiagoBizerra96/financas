@@ -43,7 +43,7 @@
   App.views.faturas = {
     render(view, acoes) {
       const st = App.store.state;
-      const cartoes = st.cartoes.filter(ehCartao).filter((c) => doCartao(c.id).length).sort((a, b) => a.nome.localeCompare(b.nome));
+      const cartoes = st.cartoes.filter(ehCartao).filter((c) => !c.encerrado || c.id === cartaoSel).filter((c) => doCartao(c.id).length).sort((a, b) => a.nome.localeCompare(b.nome));
       if (!cartoes.length) { view.innerHTML = ui.semDados(); return; }
       acoes.innerHTML = '<button class="btn primary" id="novaCompra">' + ui.icon('plus') + 'Nova compra</button>';
       acoes.querySelector('#novaCompra').addEventListener('click', () => App.editarLancamento(null));

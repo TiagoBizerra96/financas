@@ -2,7 +2,11 @@ FINANÇAS DA FAMÍLIA · IASMYM E TIAGO
 Sistema de controle financeiro que roda no seu computador, sem internet e sem assinatura.
 =====================================================================================
 
-0. VERSÃO ONLINE (SITE + APP NO CELULAR) — NOVO
+00. COMPRAS DOS CARTÕES AUTOMÁTICAS (OPEN FINANCE) — NOVO
+   Siga INTEGRAR-CARTOES.txt. Depois, as compras aparecem em Cartões → "Compras automáticas"
+   e dentro da fatura de cada cartão em Contas a pagar.
+
+0. VERSÃO ONLINE (SITE + APP NO CELULAR)
    Para usar no celular e no computador, com os dois vendo os mesmos dados,
    siga o guia PUBLICAR-ONLINE.txt (uns 30 minutos, grátis, uma vez só).
    Online, o painel lê e grava a planilha direto no Google Drive (não precisa
@@ -229,3 +233,7 @@ profissional de finanças. Confira as taxas de juros reais no app de cada banco.
    PUBLICAR-ONLINE.txt ..... passo a passo para colocar online e instalar o app
    sw.js, manifest.webmanifest, icons/ ... arquivos do app instalável
    js/google.js, js/nuvem.js, js/config-online.js ... login Google e sincronização online
+   INTEGRAR-CARTOES.txt .... passo a passo das compras automáticas pelo Open Finance
+   integracao/PluggyFinancas.gs ... script para colar no Google Apps Script
+   js/openfinance.js ....... lança as compras do Open Finance nas faturas
+   js/views/faturas.js ..... aba Faturas (todas as compras de cada fatura)

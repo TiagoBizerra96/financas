@@ -1,0 +1,99 @@
+COMPRAS DOS CARTÕES ENTRANDO SOZINHAS (OPEN FINANCE) — PASSO A PASSO
+===================================================================
+
+Como funciona
+-------------
+Banco → Open Finance → Meu Pluggy (grátis) → script no SEU Google (grátis, roda a cada 3 horas)
+→ arquivo no Google Drive, ao lado da planilha → o app lança cada compra na fatura certa.
+
+- Funciona no iPhone (Tiago) e no Android (Iasmym) do mesmo jeito: quem busca as compras é o
+  Google, não o celular. Os dois veem as compras no app.
+- Os bancos atualizam o Open Finance mais ou menos UMA VEZ POR DIA. A compra de hoje aparece
+  normalmente no dia seguinte. Não é na hora.
+- Parceladas: o app lança todas as parcelas, cada uma na sua fatura (as futuras ficam "previstas"
+  e são trocadas pela real quando o banco manda, sem duplicar).
+- Compras feitas ANTES da data de início que você escolher não entram (elas já estão nos valores
+  da planilha). Assim nada é contado duas vezes.
+- Quando a fatura fecha, o app compara o total com o valor oficial do banco e mostra a diferença
+  (Cartões → Compras automáticas). Se faltar algo (juros, tarifa, compra antiga), "Ajustar" acerta.
+- Em Contas a pagar, as compras ficam DENTRO da fatura do cartão (uma linha por cartão).
+  Marcar a fatura como paga quita tudo junto.
+- Estornos e pagamentos de fatura não viram despesa.
+
+Tempo: uns 30–40 minutos, pelo computador, uma vez só. Faça com a conta Google do Tiago
+(a mesma da planilha).
+
+
+PASSO 1 — Conectar os bancos no Meu Pluggy
+------------------------------------------
+1. Entre em https://meu.pluggy.ai e crie sua conta.
+2. Clique para conectar uma instituição e escolha o banco (ex.: Nubank). Você será levado ao app
+   do banco para autorizar o compartilhamento pelo Open Finance. Autorize "cartão de crédito"
+   (pode autorizar tudo que ele pedir). Repita para cada banco: Nubank, Mercado Pago, etc.
+   - Cartões da Iasmym: ela precisa autorizar no banco dela. Faça isso juntos, no mesmo Meu Pluggy
+     (ela entra no app do banco dela quando o Meu Pluggy pedir).
+   - Se o banco de algum cartão (ex.: InfinitePay, Americanas) não aparecer na lista, ele ainda
+     não está disponível pelo Open Finance — esse cartão continua sendo lançado à mão.
+
+
+PASSO 2 — Pegar as chaves de acesso na Pluggy
+---------------------------------------------
+1. Entre em https://dashboard.pluggy.ai e crie uma conta de desenvolvedor (grátis para começar;
+   ela começa com um período de teste. Pelo que a Pluggy informa, as conexões do Meu Pluggy
+   continuam podendo ser lidas depois do teste — se pedirem cartão/pagamento, NÃO contrate nada
+   e me avise).
+2. Em "Applications", crie uma aplicação (Development). Anote o CLIENT ID e o CLIENT SECRET.
+3. Em "Customization" / conectores, adicione o conector "MeuPluggy" à lista da aplicação.
+4. Abra a aplicação de demonstração (Demo / "Connect") da sua aplicação, escolha "MeuPluggy" e
+   entre com a conta do Meu Pluggy. Autorize UM banco por vez (repita para cada banco).
+5. Cada autorização cria uma "conexão" (Item). No painel da Pluggy, em "Items"/"Connections",
+   copie o ID de cada uma (um código como a1b2c3d4-5678-...).
+
+
+PASSO 3 — Instalar o script no Google (grátis)
+----------------------------------------------
+1. Entre em https://script.google.com com a conta do Tiago → "Novo projeto".
+   Dê o nome: Finanças - cartões.
+2. Apague o que estiver no editor e cole TODO o conteúdo do arquivo
+   integracao/PluggyFinancas.gs (está no pacote).
+3. No topo, preencha:
+     PLUGGY_CLIENT_ID = 'cole o Client ID';
+     PLUGGY_CLIENT_SECRET = 'cole o Client Secret';
+     PLUGGY_ITEM_IDS = ['id da conexão do Nubank', 'id da conexão do Mercado Pago'];
+   Salve (ícone de disquete).
+4. No menu de funções (ao lado de "Executar"), escolha "testar" → Executar.
+   O Google pede autorização: "Revisar permissões" → sua conta → "Avançado" → "Acessar
+   Finanças - cartões (não seguro)" → Permitir. (É o seu próprio script; o aviso é normal.)
+   No "Registro de execução" devem aparecer os cartões e quantas compras foram encontradas.
+5. Escolha "instalarAgendamento" → Executar. Pronto: ele busca sozinho a cada 3 horas.
+   O arquivo "FINANÇAS IASMYM E TIAGO - compras dos cartões (Open Finance).json" aparece no
+   Drive, na mesma pasta da planilha. Não apague nem renomeie.
+   As chaves ficam só nesse projeto, que é privado. Não envie esse arquivo preenchido para o GitHub.
+
+
+PASSO 4 — Ligar no app
+----------------------
+1. Abra o app (versão online) → Cartões. Aparece "Compras automáticas (Open Finance)" com os
+   cartões que vieram do banco (pode levar até 1 minuto depois do passo 3, ou toque em
+   "Atualizar planilha").
+2. Para cada cartão do banco, escolha o cartão correspondente do painel (ele já sugere) e a data
+   "Lançar compras a partir de". Dica: use o dia seguinte ao último dia em que você atualizou a
+   fatura na planilha. Clique em "Começar a lançar".
+   Em "Valor da fatura" escolha:
+   - "Planilha + compras novas do banco": a planilha continua valendo e as compras novas somam.
+   - "Fatura inteira pelo banco": a partir da fatura em aberto (ou da que fechou e ainda não
+     venceu), o total do cartão passa a ser exatamente o que o banco informa (compras + parcelas).
+     O valor que estava na planilha fica guardado e volta se você trocar a opção.
+3. Em Configurações → "Compartilhar com a outra pessoa", compartilhe de novo com a Iasmym
+   (assim ela também vê a conferência das faturas; as compras ela já recebe de qualquer jeito).
+
+
+Dúvidas comuns
+--------------
+- "Não apareceu nenhum cartão": rode "testar" no script e veja o registro. Se der erro 401/403,
+  confira Client ID/Secret. Se a conta aparecer sem compras, o banco ainda não enviou (espere 1 dia).
+- "Uma compra entrou na fatura errada": confira o "Dia de fechamento" do cartão em Cartões →
+  Editar. Você também pode editar a compra; compras editadas à mão não são mais mexidas pelo
+  Open Finance. Apagou uma compra? Ela não volta.
+- A autorização do Open Finance vence (normalmente em 12 meses). O Meu Pluggy avisa; é só renovar.
+- Para parar: no script, rode "removerAgendamento"; no app, escolha "Não lançar" no cartão.

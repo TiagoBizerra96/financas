@@ -64,7 +64,7 @@
       const st = App.store.state;
       if (!st.cartoes.length) { view.innerHTML = ui.vazio('Nenhum cartão cadastrado', 'Os cartões e empréstimos são criados ao importar a planilha, ou você pode cadastrar um agora.'); return; }
       const todos = st.cartoes.map((c) => ({ c, r: F.resumoCartao(c) }));
-      const ativos = todos.filter((x) => x.r.ativo || x.c.origem === 'manual');
+      const ativos = todos.filter((x) => !x.c.encerrado && (x.r.ativo || x.c.origem === 'manual'));
       const lista = (mostrarInativos ? todos : ativos);
       const cartoes = lista.filter((x) => x.c.tipo !== 'emprestimo').sort((a, b) => b.r.saldoPrevisto - a.r.saldoPrevisto);
       const emprest = lista.filter((x) => x.c.tipo === 'emprestimo').sort((a, b) => b.r.saldoPrevisto - a.r.saldoPrevisto);
@@ -73,7 +73,7 @@
       const tile = ({ c, r }) => {
         const nivel = r.utilizacao == null ? '' : ui.nivelPct(r.utilizacao);
         const fut = r.futuras.slice(0, 6).map((l) => '<span class="pill">' + U.mesLabel(l.mesRef) + ' ' + U.brl0(l.valor) + '</span>').join(' ');
-        return '<div class="panel card-tile"><div class="ct-head"><div><div class="ct-name">' + U.esc(c.nome) + '</div><div class="small muted">' + (c.titular ? U.esc(c.titular) + ' · ' : '') +
+        return '<div class="panel card-tile"><div class="ct-head"><div><div class="ct-name">' + U.esc(c.nome) + (c.encerrado ? ' <span class="pill">encerrado em ' + U.dataBR(c.encerrado) + '</span>' : '') + '</div><div class="small muted">' + (c.titular ? U.esc(c.titular) + ' · ' : '') +
           (c.diaVencimento ? 'vence dia ' + c.diaVencimento : 'sem dia de vencimento') + '</div></div>' + (r.ativo ? '<span class="pill info">em uso</span>' : '<span class="pill">sem faturas futuras</span>') + '</div>' +
           '<dl class="kv"><dt>Fatura de ' + U.mesLabel(U.mesAtual()) + '</dt><dd>' + U.brl(r.faturaAtual) + '</dd>' +
           '<dt>Próximo vencimento</dt><dd>' + (r.proximoVencimento ? U.dataBR(r.proximoVencimento) + ' · ' + U.brl(r.proximoValor) : '—') + '</dd>' +
@@ -87,24 +87,26 @@
           (fut ? '<div><div class="small muted" style="margin-bottom:4px">Parcelas e faturas futuras</div>' + fut + (r.futuras.length > 6 ? ' <span class="small muted">+' + (r.futuras.length - 6) + '</span>' : '') + '</div>' : '') +
           '<div class="actions" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn sm" data-edit="' + c.id + '">' + ui.icon('edit') + 'Editar</button>' +
           '<button class="btn sm" data-unir="' + c.id + '">Unir com…</button><button class="btn sm" data-sim="' + c.id + '">' + ui.icon('debt') + 'Simular dívida</button>' +
-          '<a class="btn sm" href="#lancamentos" data-ver="' + c.id + '">Lançamentos</a>' + (c.origem === 'manual' && !r.lancamentos.length ? '<button class="btn sm danger" data-del="' + c.id + '">' + ui.icon('trash') + '</button>' : '') + '</div></div>';
+          '<a class="btn sm" href="#lancamentos" data-ver="' + c.id + '">Lançamentos</a>' +
+          (c.encerrado ? '<button class="btn sm" data-reativar="' + c.id + '">Reativar</button>' : '<button class="btn sm" data-encerrar="' + c.id + '">Encerrar</button>') + (c.origem === 'manual' && !r.lancamentos.length ? '<button class="btn sm danger" data-del="' + c.id + '">' + ui.icon('trash') + '</button>' : '') + '</div></div>';
       };
 
       view.innerHTML =
         (semLimite ? '<div class="banner info">' + ui.icon('info') + '<div><b>Limites e taxas não estão na planilha</b>Cadastre o limite total, o limite usado e os juros de cada cartão em "Editar" para ver o percentual de uso. Nada é inventado: sem esses dados, os campos ficam como "não informado".</div></div>' : '') +
-        '<div class="panel-head"><h2 style="margin:0">Cartões de crédito <small>' + cartoes.length + '</small></h2><label class="check"><input type="checkbox" id="inativos"' + (mostrarInativos ? ' checked' : '') + '> Mostrar também os sem faturas futuras (' + (todos.length - ativos.length) + ')</label></div>' +
+        '<div class="panel-head"><h2 style="margin:0">Cartões de crédito <small>' + cartoes.length + '</small></h2><label class="check"><input type="checkbox" id="inativos"' + (mostrarInativos ? ' checked' : '') + '> Mostrar também os sem faturas futuras e os encerrados (' + (todos.length - ativos.length) + ')</label></div>' +
         '<div class="cards-grid">' + (cartoes.map(tile).join('') || '<p class="muted">Nenhum cartão com faturas futuras.</p>') + '</div>' +
         (App.openfinance ? App.openfinance.painel() : '') +
         '<section class="panel"><h2>Comparação entre cartões</h2><div class="chart-box tall"><canvas id="chCartoes"></canvas></div></section>' +
         '<section class="panel"><h2>Empréstimos, acordos e financiamentos</h2><div class="table-wrap"><table><thead><tr><th>Nome</th><th class="num">Valor original</th><th class="num">Saldo devedor previsto</th><th class="num">Parcela atual</th>' +
         '<th class="num">Juros</th><th class="num">Parcelas restantes</th><th>Previsão de quitação</th><th></th></tr></thead><tbody>' +
-        (emprest.map(({ c, r }) => '<tr><td>' + U.esc(c.nome) + '<span class="sub">' + (c.diaVencimento ? 'vence dia ' + c.diaVencimento : '') + '</span></td>' +
+        (emprest.map(({ c, r }) => '<tr' + (c.encerrado ? ' class="muted"' : '') + '><td>' + U.esc(c.nome) + (c.encerrado ? ' <span class="pill">encerrado</span>' : '') + '<span class="sub">' + (c.diaVencimento ? 'vence dia ' + c.diaVencimento : '') + '</span></td>' +
           '<td class="num">' + (c.valorOriginal != null ? U.brl(c.valorOriginal) : '<span class="muted">não informado</span>') + '</td>' +
-          '<td class="num">' + U.brl(r.saldoPrevisto) + '<span class="sub">soma das parcelas na planilha</span></td><td class="num">' + (r.parcelaAtual != null ? U.brl(r.parcelaAtual) : '—') + '</td>' +
+          '<td class="num">' + U.brl(r.saldoPrevisto) + '<span class="sub">soma das parcelas lançadas</span></td><td class="num">' + (r.parcelaAtual != null ? U.brl(r.parcelaAtual) : '—') + '</td>' +
           '<td class="num">' + (c.taxaJuros != null ? U.num2(c.taxaJuros) + '% a.m.' : '<span class="muted">não informada</span>') + '</td>' +
           '<td class="num">' + r.parcelasRestantes + (c.parcelasTotal ? ' de ' + c.parcelasTotal : '') + '</td><td>' + (r.ultimaParcela ? U.mesLongo(r.ultimaParcela) : '—') + '</td>' +
-          '<td class="actions"><button class="btn sm" data-edit="' + c.id + '">' + ui.icon('edit') + '</button></td></tr>').join('') || '<tr><td colspan="8" class="muted">Nenhum empréstimo com parcelas futuras.</td></tr>') +
-        '</tbody></table></div><p class="hint">O saldo devedor previsto é a soma das parcelas que ainda aparecem na planilha. O saldo real com juros pode ser diferente: confira no app do banco ou cadastre a dívida no Simulador de dívidas.</p></section>';
+          '<td class="actions" style="white-space:nowrap"><button class="btn sm" data-edit="' + c.id + '">' + ui.icon('edit') + '</button>' +
+          (c.encerrado ? '<button class="btn sm" data-reativar="' + c.id + '">Reativar</button>' : '<button class="btn sm" data-encerrar="' + c.id + '">Encerrar</button>') + '</td></tr>').join('') || '<tr><td colspan="8" class="muted">Nenhum empréstimo com parcelas futuras.</td></tr>') +
+        '</tbody></table></div><p class="hint">O saldo devedor previsto é a soma das parcelas lançadas que ainda faltam. O saldo real com juros pode ser diferente: confira no app do banco ou cadastre a dívida no Simulador de dívidas.</p></section>';
 
       if (App.openfinance) App.openfinance.ligar(view);
       view.querySelector('#inativos').addEventListener('change', (e) => { mostrarInativos = e.target.checked; App.render(); });
@@ -112,6 +114,8 @@
       view.querySelectorAll('[data-unir]').forEach((b) => b.addEventListener('click', () => unir(st.cartoes.find((x) => x.id === b.dataset.unir))));
       view.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => { App.filtroLancamentos = { cartao: b.dataset.ver, mes: '' }; }));
       view.querySelectorAll('[data-sim]').forEach((b) => b.addEventListener('click', () => { App.novaDividaDe = b.dataset.sim; App.navegar('dividas'); }));
+      view.querySelectorAll('[data-encerrar]').forEach((b) => b.addEventListener('click', () => App.encerrarCartao(st.cartoes.find((x) => x.id === b.dataset.encerrar))));
+      view.querySelectorAll('[data-reativar]').forEach((b) => b.addEventListener('click', () => App.reativarCartao(st.cartoes.find((x) => x.id === b.dataset.reativar))));
       view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
         if (await ui.confirmar('Excluir cartão', 'Excluir este cartão cadastrado manualmente?', 'Excluir', true)) await App.store.remove('cartoes', b.dataset.del);
       }));
