@@ -26,12 +26,37 @@
   function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 
   /** Dias de fechamento e vencimento do cartão (cadastro do painel, senão o que o banco informou). */
-  function dias(conta, card) {
-    const venc = (card && card.diaVencimento) || dia(conta.vencimento) || null;
-    let fech = (card && card.diaFechamento) || dia(conta.fechamento) || null;
-    if (!fech && venc) fech = ((venc - 8 + 30) % 30) || 30; // sem informação: ~7 dias antes do vencimento
-    return { fech, venc };
+  const diasEntre = (a, b) => Math.round((Date.parse(b + 'T12:00:00') - Date.parse(a + 'T12:00:00')) / 864e5);
+  const memo = new Map();
+  /** O que as faturas já fechadas do banco ensinam sobre o cartão: dia do vencimento, quantos dias antes ele fecha e qual a última fatura fechada. */
+  function aprendido(conta) {
+    const d = OF.dados(), k = conta.id + '|' + ((d && d.geradoEm) || '');
+    if (memo.has(k)) return memo.get(k);
+    const fats = (conta.faturas || []).filter((f) => f.vencimento).sort((a, b) => (a.vencimento < b.vencimento ? -1 : 1));
+    const ult = fats[fats.length - 1];
+    const tx = ((d && d.transacoes) || []).filter((t) => t.contaId === conta.id && t.tipo === 'DEBIT' && !(t.parcela > 1) && !parcelaNoTexto(t.descricao));
+    // dias entre a última compra que entrou em cada fatura e o vencimento: o menor deles é o mais perto do fechamento real
+    const gaps = fats.map((f) => { const ds = tx.filter((t) => t.billId === f.id).map((t) => t.data).sort(); return ds.length ? diasEntre(ds[ds.length - 1], f.vencimento) : null; }).filter((g) => g != null && g > 0);
+    const gap = gaps.length ? Math.max(4, Math.min(10, Math.min(...gaps))) : null;
+    const r = { venc: ult ? dia(ult.vencimento) : dia(conta.vencimento), gap, ultimaFatura: ult ? U.mesDeData(ult.vencimento) : null };
+    memo.set(k, r); return r;
   }
+  OF._aprendido = aprendido;
+  function dias(conta, card) {
+    const a = aprendido(conta);
+    // vencimento: o que o banco cobra de verdade (última fatura); fechamento: o informado no cartão, o do banco, ou o aprendido das faturas
+    const venc = a.venc || (card && card.diaVencimento) || null;
+    let fech = (card && card.diaFechamento) || dia(conta.fechamento) || null, estimado = false;
+    if (!fech && venc) { fech = ((venc - (a.gap || 7) - 1 + 30) % 30) + 1; estimado = true; }
+    return { fech, venc, estimado, aberta: a.ultimaFatura ? U.mesAdd(a.ultimaFatura, 1) : null };
+  }
+  /** Fatura em aberto de um cartão do painel: a seguinte à última que o banco fechou. */
+  OF.diasDoCartao = (cartaoId) => {
+    const d = OF.dados(), mapa = OF.mapa(); if (!d) return null;
+    const conta = (d.contas || []).find((c) => mapa[c.id] && mapa[c.id].cartaoId === cartaoId); if (!conta) return null;
+    const card = App.store.state.cartoes.find((c) => c.id === cartaoId);
+    return dias(conta, card);
+  };
   /** Em que fatura (mês do vencimento) cai uma compra feita nesta data. */
   function mesDaFatura(iso, d) {
     const m = U.mesDeData(iso);
@@ -42,7 +67,7 @@
   OF._mesDaFatura = mesDaFatura;
   /** Primeira fatura ainda não paga: a que já fechou mas vence hoje ou depois, senão a que está aberta. */
   function inicioDoBanco(conta, d) {
-    const hoje = U.hojeISO(); let m = mesDaFatura(hoje, d);
+    const hoje = U.hojeISO(); let m = d.aberta || mesDaFatura(hoje, d);
     (conta.faturas || []).forEach((f) => { if (f.vencimento && f.vencimento >= hoje) { const fm = U.mesDeData(f.vencimento); if (U.mesDiff(fm, m) > 0) m = fm; } });
     return m;
   }
@@ -57,7 +82,8 @@
       const mp = mapa[conta.id]; if (!mp || !mp.cartaoId) return;
       const card = st.cartoes.find((c) => c.id === mp.cartaoId); if (!card) return;
       const d = dias(conta, card);
-      const faturaAtual = mesDaFatura(hoje, d), faturaInicio = mesDaFatura(mp.desde, d);
+      // fatura em aberto = a seguinte à última que o banco já fechou (não depende de adivinhar o dia de fechamento)
+      const faturaAtual = d.aberta || mesDaFatura(hoje, d), faturaInicio = mesDaFatura(mp.desde, d);
       const banco = mp.modo === 'banco', inicioBanco = banco ? inicioDoBanco(conta, d) : null;
       const contas = new Map((conta.faturas || []).map((f) => [f.id, f]));
       // atualiza limite e dias do cartão com o que o banco informa
@@ -66,9 +92,11 @@
       const novoCard = Object.assign({}, card, { limite: lim, limiteUsado: usado, diaFechamento: card.diaFechamento || dia(conta.fechamento) || null, diaVencimento: card.diaVencimento || dia(conta.vencimento) || null });
       if (['limite', 'limiteUsado', 'diaFechamento', 'diaVencimento'].some((k) => novoCard[k] !== card[k])) cartoesOps.push({ store: 'cartoes', item: novoCard });
 
-      (dados.transacoes || []).filter((t) => t.contaId === conta.id && t.tipo === 'DEBIT' && t.valor > 0).forEach((t) => {
-        const pt = (!t.parcelas || t.parcelas < 2) ? parcelaNoTexto(t.descricao) || parcelaNoTexto(t.loja) : null;
-        const j = pt ? pt.j : (t.parcela || 1), n = pt ? pt.n : Math.max(t.parcelas || 1, j);
+      // compras (DEBIT) e estornos/créditos que abatem a fatura (CREDIT que não é pagamento da fatura)
+      (dados.transacoes || []).filter((t) => t.contaId === conta.id && t.valor > 0 && (t.tipo === 'DEBIT' || (t.tipo === 'CREDIT' && !OF._ehPagamento(t)))).forEach((t) => {
+        const estorno = t.tipo === 'CREDIT';
+        const pt = !estorno && (!t.parcelas || t.parcelas < 2) ? parcelaNoTexto(t.descricao) || parcelaNoTexto(t.loja) : null;
+        const j = estorno ? 1 : pt ? pt.j : (t.parcela || 1), n = estorno ? 1 : pt ? pt.n : Math.max(t.parcelas || 1, j);
         let mes, inicioCompra;
         const bill = t.billId && contas.get(t.billId);
         if (bill && bill.vencimento) mes = U.mesDeData(bill.vencimento);
@@ -85,7 +113,7 @@
         if (!banco && (dataCompra ? dataCompra < mp.desde : U.mesDiff(faturaInicio, inicioCompra) <= 0)) return;
         if (banco && U.mesDiff(inicioBanco, U.mesAdd(mes, (n > 1 ? n : j) - j)) < 0) return; // modo banco: só o que cai da primeira fatura não paga em diante
         // nome e grupo SEM o "3/4" do banco: assim as parcelas 1/4, 2/4… da mesma compra caem no mesmo grupo e não se repetem
-        const nome = semParcela(t.loja || t.descricao) || 'Compra';
+        const nome = (estorno ? 'Estorno/crédito: ' : '') + (semParcela(t.loja || t.descricao) || 'Compra');
         const grupo = n > 1 ? 'of-' + hash(conta.id + '|' + U.slug(semParcela(t.descricao)) + '|' + t.valor.toFixed(2) + '|' + n + '|' + inicioCompra) : null;
         for (let k = j; k <= (n > 1 ? n : 1); k++) {
           const id = n > 1 ? grupo + '-' + k : 'of-' + t.id;
@@ -94,7 +122,7 @@
           const mesK = U.mesAdd(mes, k - j);
           if (banco && U.mesDiff(inicioBanco, mesK) < 0) continue;
           desejados.set(id, {
-            id, origem: 'openfinance', tipo: 'despesa', descricao: nome + (n > 1 ? ' (' + k + '/' + n + ')' : ''), valor: U.round2(t.valor), categoria: catCartao,
+            id, origem: 'openfinance', tipo: 'despesa', descricao: nome + (n > 1 ? ' (' + k + '/' + n + ')' : ''), valor: U.round2(estorno ? -t.valor : t.valor), categoria: catCartao,
             mesRef: mesK, data: U.dataNoMes(mesK, d.venc || 10), diaVenc: d.venc || null, cartaoId: card.id, formaPagamento: 'Cartão de crédito',
             grupoCompra: grupo, dataCompra: dataCompra || t.data, ofConta: conta.id, ofModo: banco ? 'banco' : 'novas', ofTx: k === j ? t.id : null, ofData: t.data, projetado: k > j,
             _srcJ: j,
@@ -311,7 +339,7 @@
         (c.desatualizado ? '<span class="pill warn" title="O banco não respondeu na última busca; vale a leitura anterior até a próxima busca dar certo.">última leitura (banco não respondeu)</span> ' : '') + (sel && sel !== 'ignorar' ? '<span class="pill good">lançando</span>' : sel === 'ignorar' ? '<span class="pill">ignorado</span>' : '<span class="pill warn">associe a um cartão</span>') + '</div>' +
         '<div class="form-grid" style="margin-top:8px"><label class="field"><span>Cartão no painel</span>' + ui.select('ofCard-' + c.id, opts, sel || sug) + '</label>' +
         '<label class="field"><span>Lançar compras a partir de</span><input type="date" name="ofDesde-' + c.id + '" value="' + (mp.desde || U.hojeISO()) + '"' + (mp.modo === 'banco' ? ' disabled' : '') + '></label>' +
-        '<label class="field" style="grid-column:1/-1"><span>Valor da fatura</span>' + ui.select('ofModo-' + c.id, [{ v: 'novas', t: 'Planilha + compras novas do banco (a partir da data acima)' }, { v: 'banco', t: 'Fatura inteira pelo banco (substitui o valor da planilha a partir da fatura em aberto)' }], mp.modo || 'novas') + '</label></div>' +
+        '<label class="field" style="grid-column:1/-1"><span>Valor da fatura</span>' + ui.select('ofModo-' + c.id, [{ v: 'novas', t: 'Planilha + compras novas do banco (a partir da data acima)' }, { v: 'banco', t: 'Fatura inteira pelo banco (substitui o valor da planilha a partir da fatura em aberto)' }], mp.modo || (App.planilhaDesligada && App.planilhaDesligada() ? 'banco' : 'novas')) + '</label></div>' +
         (mp.modo === 'banco' && mp.cartaoId ? '<p class="hint">Desde a fatura de ' + U.mesLongo(OF.inicioDoBanco(c)) + ', o total deste cartão é a soma das compras e parcelas informadas pelo banco. O valor que estava na planilha fica guardado e volta se você mudar esta opção.</p>' : '') +
         '<div class="actions" style="justify-content:flex-start"><button class="btn sm primary" data-of-salvar="' + c.id + '">' + (sel ? 'Salvar' : 'Começar a lançar') + '</button></div>';
       if (mp.cartaoId) {
