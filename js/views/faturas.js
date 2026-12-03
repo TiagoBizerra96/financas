@@ -14,6 +14,8 @@
     const mapa = OF().mapa(); return (d.contas || []).find((c) => mapa[c.id] && mapa[c.id].cartaoId === cid) || null;
   }
   function dias(card) {
+    const doBanco = OF() && OF().diasDoCartao && OF().diasDoCartao(card.id);
+    if (doBanco && doBanco.venc) return { venc: doBanco.venc, fech: doBanco.fech, fechInformado: !doBanco.estimado, aberta: doBanco.aberta };
     const co = contaOF(card.id);
     const venc = card.diaVencimento || (co && co.vencimento ? +co.vencimento.slice(8, 10) : null);
     let fech = card.diaFechamento || (co && co.fechamento ? +co.fechamento.slice(8, 10) : null);
@@ -29,6 +31,7 @@
   }
   function faturaAberta(card) {
     const d = dias(card); const hoje = U.hojeISO();
+    if (d.aberta) return d.aberta;
     if (!d.fech) return U.mesAtual();
     return OF() ? OF()._mesDaFatura(hoje, d) : U.mesAtual();
   }

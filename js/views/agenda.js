@@ -33,8 +33,8 @@
       }
       if (l.tipo !== 'despesa') return;
       const falta = U.round2(l.valor - F.valorPago(l));
-      if (falta <= 0.004) return;
       const card = l.cartaoId && st.cartoes.find((c) => c.id === l.cartaoId);
+      if (falta <= 0.004 && !(card && l.valor < 0 && l.situacao !== 'pago')) return; // estorno no cartão abate a fatura
       if (card && card.tipo !== 'emprestimo') {
         const k = card.id + '|' + l.mesRef;
         const f = faturas.get(k) || { chave: 'f:' + k, tipo: 'fatura', descricao: 'Fatura ' + card.nome, data: null, valor: 0, itens: [], grupo: 'cartao' };
@@ -48,6 +48,7 @@
       else if (item.data >= ini && item.data <= fim) pagar.push(item);
     });
     faturas.forEach((f) => {
+      if (f.valor <= 0.004) return;
       if (f.itens.length > 1) f.descricao += ' · ' + f.itens.length + ' lançamentos';
       if (f.data < hoje) { if (f.data >= limiteVencidas) vencidas.push(f); } else if (f.data >= ini && f.data <= fim) pagar.push(f);
     });

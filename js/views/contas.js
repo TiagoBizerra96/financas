@@ -46,10 +46,14 @@
       if ((c.tipo === 'lan' || c.itens) && valor > falta + 0.004) { ui.erro(m.body, 'valor', 'Maior que o que falta (' + U.brl(falta) + ').'); return false; }
       const pg = { id: U.uid(), data: v.data, valor, registradoEm: Date.now() };
       if (c.itens) {
-        let resta = valor; const ops = [];
+        // estornos (valores negativos) abatem a fatura: entram como crédito na distribuição do pagamento
+        const negativos = c.itens.filter((l) => l.valor < 0 && l.situacao !== 'pago');
+        let resta = U.round2(valor - U.sum(negativos, (l) => l.valor)); const ops = [];
         c.itens.forEach((l) => { const falta1 = U.round2(l.valor - F.valorPago(l)); if (resta <= 0.004 || falta1 <= 0.004) return; const v1 = U.round2(Math.min(resta, falta1)); resta = U.round2(resta - v1);
           const pags = (l.pagamentos || []).concat([Object.assign({}, pg, { id: U.uid(), valor: v1 })]);
           ops.push(Object.assign({}, l, { pagamentos: pags, situacao: U.sum(pags, (p) => p.valor) >= l.valor - 0.004 ? 'pago' : 'pendente', situacaoPresumida: false })); });
+        const quitou = c.itens.filter((l) => l.valor > 0).every((l) => { const n = ops.find((o) => o.id === l.id); return (n || l).situacao === 'pago'; });
+        if (quitou) negativos.forEach((l) => ops.push(Object.assign({}, l, { situacao: 'pago', situacaoPresumida: false })));
         await App.store.putMany('lancamentos', ops);
       } else if (c.tipo === 'lan') {
         const pagamentos = (c.l.pagamentos || []).concat([pg]);
