@@ -73,7 +73,7 @@
       const compras = itens.filter((l) => l.origem !== 'planilha');
       const planilha = itens.filter((l) => l.origem === 'planilha');
       const co = contaOF(card.id);
-      const oficial = co && (co.faturas || []).find((f) => f.vencimento && U.mesDeData(f.vencimento) === mesSel);
+      const oficial = co && (co.faturas || []).find((f) => f.vencimento && Math.abs(+f.total || 0) >= 1 && U.mesDeData(f.vencimento) === mesSel);
       const limiteDisp = card.limite != null && card.limiteUsado != null ? U.round2(card.limite - card.limiteUsado) : null;
       const q = U.norm(busca);
       const lista = compras.filter((l) => !q || U.norm(l.descricao + ' ' + (l.observacoes || '')).indexOf(q) > -1)
