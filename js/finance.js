@@ -37,7 +37,7 @@
 
   /** Receita já recebida: marcada como recebida, ou com data até hoje (se você não marcou como pendente). */
   /** Quanto já foi pago de uma despesa: tudo, se está paga; senão a soma dos pagamentos parciais. */
-  F.valorPago = (l) => (l.situacao === 'pago' ? l.valor : Math.min(l.valor, U.sum(l.pagamentos || [], (p) => +p.valor || 0)));
+  F.valorPago = (l) => (l.situacao === 'pago' ? l.valor : l.valor < 0 ? 0 : Math.min(l.valor, U.sum(l.pagamentos || [], (p) => +p.valor || 0)));
   /** pago · parcial · pendente */
   F.situacaoDe = (l) => (l.situacao === 'pago' ? 'pago' : (l.pagamentos || []).length && F.valorPago(l) > 0.004 ? 'parcial' : 'pendente');
   F.recebida = (l) => l.situacao === 'pago' || (l.situacaoPresumida !== false && l.data <= U.hojeISO());

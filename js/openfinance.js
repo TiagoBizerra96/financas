@@ -32,7 +32,8 @@
   function aprendido(conta) {
     const d = OF.dados(), k = conta.id + '|' + ((d && d.geradoEm) || '');
     if (memo.has(k)) return memo.get(k);
-    const fats = (conta.faturas || []).filter((f) => f.vencimento).sort((a, b) => (a.vencimento < b.vencimento ? -1 : 1));
+    // só faturas já FECHADAS: o banco às vezes já lista a fatura em aberto com total zero (ex.: Nubank, R$ 0,0004)
+    const fats = (conta.faturas || []).filter((f) => f.vencimento && Math.abs(+f.total || 0) >= 1).sort((a, b) => (a.vencimento < b.vencimento ? -1 : 1));
     const ult = fats[fats.length - 1];
     const tx = ((d && d.transacoes) || []).filter((t) => t.contaId === conta.id && t.tipo === 'DEBIT' && !(t.parcela > 1) && !parcelaNoTexto(t.descricao));
     // dias entre a última compra que entrou em cada fatura e o vencimento: o menor deles é o mais perto do fechamento real
@@ -202,6 +203,7 @@
         const total = U.round2(U.sum(itens, (l) => l.valor));
         let mudouParaPaga = false;
         const novos = itens.map((l) => {
+          if (l.valor < 0) return l; // estornos: tratados no fim (acompanham o resto da fatura)
           const manualPago = l.situacao === 'pago' && !l.ofPagoAuto;
           const outros = (l.pagamentos || []).filter((p) => !ehOF(p));
           const jaPago = manualPago ? l.valor : Math.min(l.valor, U.sum(outros, (p) => +p.valor || 0));
@@ -223,6 +225,17 @@
         void total;
       });
     });
+    // estornos/créditos (valores negativos) ficam pagos só quando o resto da fatura está pago
+    const ja = new Map(ops.map((o) => [o.item.id, o.item]));
+    const atual = (l) => ja.get(l.id) || l;
+    const porFatura = new Map();
+    st.lancamentos.filter((l) => l.origem === 'openfinance' && l.valor < 0 && l.cartaoId).forEach((l) => { const k = l.cartaoId + '|' + l.mesRef; if (!porFatura.has(k)) porFatura.set(k, []); porFatura.get(k).push(l); });
+    porFatura.forEach((negs, k) => {
+      const [cid, m] = k.split('|');
+      const positivos = st.lancamentos.filter((l) => l.cartaoId === cid && l.mesRef === m && l.tipo === 'despesa' && l.valor > 0).map(atual);
+      const quitada = positivos.length > 0 && positivos.every((l) => l.situacao === 'pago');
+      negs.forEach((l) => { const sit = quitada ? 'pago' : 'pendente'; if (l.situacao !== sit || (l.pagamentos || []).length) ops.push({ store: 'lancamentos', item: Object.assign({}, l, { situacao: sit, pagamentos: [], ofPagoAuto: quitada, situacaoPresumida: false }) }); });
+    });
     return { ops, quitadas };
   }
 
@@ -239,12 +252,12 @@
     const { desejados, cartoesOps } = planejar(dados);
     // ao trocar o modo, compras que não devem mais existir saem logo abaixo (fora de "desejados")
     const ops = cartoesOps.slice(); let novos = 0, alterados = 0, removidos = 0;
-    const pagoNaFatura = (cartaoId, mes) => st.lancamentos.some((l) => l.cartaoId === cartaoId && l.mesRef === mes && l.origem === 'planilha' && l.situacao === 'pago');
     desejados.forEach((n, id) => {
       delete n._srcJ;
       if (ex[id]) return;                                   // apagado de propósito no painel
       const a = st.lancamentos.find((l) => l.id === id);
-      if (!a) { ops.push({ store: 'lancamentos', item: Object.assign({ criadoEm: Date.now(), situacao: pagoNaFatura(n.cartaoId, n.mesRef) ? 'pago' : 'pendente' }, n) }); novos++; return; }
+      // compra nova entra pendente; quem marca a fatura como paga é o pagamento informado pelo banco (ou vocês, à mão)
+      if (!a) { ops.push({ store: 'lancamentos', item: Object.assign({ criadoEm: Date.now(), situacao: 'pendente' }, n) }); novos++; return; }
       if (a.editado && Object.keys(a.editado).length) return; // editado à mão: mantém
       if (['valor', 'mesRef', 'descricao', 'projetado', 'cartaoId', 'ofTx', 'ofModo'].some((k) => a[k] !== n[k])) { ops.push({ store: 'lancamentos', item: Object.assign({}, a, n, { situacao: a.situacao, pagamentos: a.pagamentos }) }); alterados++; }
     });
@@ -284,7 +297,7 @@
     const d = dias(conta, card), atual = mesDaFatura(U.hojeISO(), d), inicio = mesDaFatura(mp.desde, d);
     const soma = (mes) => U.round2(U.sum(st.lancamentos.filter((l) => l.cartaoId === card.id && l.mesRef === mes && l.tipo === 'despesa'), (l) => l.valor));
     const doOF = (mes) => U.round2(U.sum(st.lancamentos.filter((l) => l.cartaoId === card.id && l.mesRef === mes && l.origem === 'openfinance'), (l) => l.valor));
-    const linhas = (conta.faturas || []).filter((f) => f.vencimento && f.total != null && U.mesDiff(inicio, U.mesDeData(f.vencimento)) >= 0)
+    const linhas = (conta.faturas || []).filter((f) => f.vencimento && f.total != null && Math.abs(+f.total) >= 1 && U.mesDiff(inicio, U.mesDeData(f.vencimento)) >= 0)
       .map((f) => { const mes = U.mesDeData(f.vencimento); const s = soma(mes); return { mes, oficial: U.round2(f.total), sistema: s, compras: doOF(mes), diferenca: U.round2(f.total - s), fechada: true }; });
     if (!linhas.some((x) => x.mes === atual)) linhas.push({ mes: atual, oficial: null, sistema: soma(atual), compras: doOF(atual), diferenca: null, fechada: false });
     return linhas.sort((a, b) => (a.mes < b.mes ? -1 : 1)).slice(-4);
