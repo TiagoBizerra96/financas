@@ -92,7 +92,7 @@ function ofJson(v) {
   const L = () => t.evaluate(() => App.store.state.lancamentos.filter((l) => l.origem === 'openfinance').map((l) => ({ id: l.id, d: l.descricao, v: l.valor, m: l.mesRef, p: !!l.projetado, c: l.cartaoId })).sort((a, b) => (a.m + a.d < b.m + b.d ? -1 : 1)));
   let ls = await L(); console.log('   ', JSON.stringify(ls.map((x) => x.m + ' ' + x.d + ' ' + x.v + (x.p ? ' (prev)' : ''))));
   ok('compra anterior à data de início não entra', !ls.some((x) => /antigo/i.test(x.d)));
-  ok('estorno (crédito) não vira despesa', !ls.some((x) => /estorno/i.test(x.d)));
+  ok('estorno abate a fatura (valor negativo)', ls.some((x) => /^Estorno\/crédito/.test(x.d) && x.v === -30));
   ok('farmácia na fatura de novembro (fatura já fechada pelo banco)', ls.some((x) => /Farm/.test(x.d) && x.m === '2026-11'));
   ok('padaria (compra de 08/11, fecha dia 3) na fatura de dezembro', ls.some((x) => /Padaria/.test(x.d) && x.m === '2026-12'));
   ok('parcelada 3×: dez, jan, fev (2 previstas)', ['2026-12', '2027-01', '2027-02'].every((m, i) => ls.some((x) => x.d === 'Loja X (' + (i + 1) + '/3)' && x.m === m)) && ls.filter((x) => x.p).length === 2);
@@ -104,7 +104,7 @@ function ofJson(v) {
   await t.goto(BASE + '#contas'); await t.waitForTimeout(300);
   await t.evaluate(() => { App.sel.mes = '2026-12'; App.render(); }); await t.waitForTimeout(500);
   let tv = await T(t, '#view');
-  ok('Contas a pagar (dez): fatura do Nubank inclui 2 compras do Open Finance', /inclui 2 compra\(s\) do Open Finance: R\$ 135,90/.test(tv));
+  ok('Contas a pagar (dez): fatura do Nubank inclui 2 compras e 1 estorno do Open Finance', /inclui 3 compra\(s\) do Open Finance: R\$ 105,90/.test(tv));
   ok('compras não aparecem soltas como contas', !/Padaria/.test(tv));
   const chave = await t.evaluate(() => { const b = [...document.querySelectorAll('.list-item')].find((x) => /Open Finance/.test(x.textContent)); return b.querySelector('[data-p]').dataset.p; });
   await t.click('[data-p="' + chave + '"]'); await t.waitForSelector('.modal');
