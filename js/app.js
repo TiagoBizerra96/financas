@@ -1,5 +1,6 @@
 /* Inicialização, navegação entre as seções e atualização automática das telas quando os dados mudam. */
 (function (App) {
+  App.VERSAO = '14 (09/12/2026)';
   'use strict';
   const U = App.U, ui = App.ui;
   App.views = App.views || {};
@@ -54,7 +55,7 @@
     const N = App.nuvem, emNuvem = N && N.configurado();
     const vinc = emNuvem ? N.status() : App.sync && App.sync.status();
     const gr = App.store.ultimaGravacao;
-    el.innerHTML = '<div>✓ Tudo é salvo automaticamente ' + (emNuvem && N.ativa() ? 'neste aparelho e no Google Drive' : 'neste navegador') + (gr ? ' (última alteração às ' + new Date(gr).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ')' : '') + '</div>' +
+    el.innerHTML = '<div style="opacity:.7">Versão ' + App.VERSAO + '</div><div>✓ Tudo é salvo automaticamente ' + (emNuvem && N.ativa() ? 'neste aparelho e no Google Drive' : 'neste navegador') + (gr ? ' (última alteração às ' + new Date(gr).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ')' : '') + '</div>' +
       '<div style="margin-top:4px">' + (App.planilhaDesligada() ? 'Lançamentos só no sistema (planilha desligada em ' + U.dataBR(App.store.getMeta('semPlanilha').desde) + ')' : ult ? 'Planilha importada em ' + U.dataHoraBR(ult.quando) : 'Nenhuma planilha importada') + (vinc ? ' · ' + U.esc(vinc) : '') + '</div>';
   }
   /** Atualiza a partir da planilha: arquivo vinculado (Chrome/Edge) ou escolher o arquivo de novo. */

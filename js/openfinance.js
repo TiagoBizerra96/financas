@@ -135,6 +135,26 @@
           });
         }
       });
+      // Fatura paga que o banco ainda não mostra como fechada: se o pagamento informado deixou de fora exatamente
+      // uma ou duas compras do fim do período, elas ficaram para a fatura seguinte (o banco fechou antes delas).
+      {
+        const fechadas = new Set((conta.faturas || []).filter((f) => f.vencimento && Math.abs(+f.total || 0) >= 1).map((f) => U.mesDeData(f.vencimento)));
+        const pagos = {};
+        (dados.transacoes || []).filter((t) => t.contaId === conta.id && OF._ehPagamento(t)).forEach((t) => { const m = faturaDoPagamento(t.data, d); pagos[m] = U.round2((pagos[m] || 0) + t.valor); });
+        Object.keys(pagos).forEach((m) => {
+          if (fechadas.has(m)) return;
+          const doMes = []; desejados.forEach((x) => { if (x.cartaoId === card.id && x.mesRef === m) doMes.push(x); });
+          const total = U.round2(U.sum(doMes, (x) => x.valor)), sobra = U.round2(total - pagos[m]);
+          if (sobra < 0.01 || sobra > total * 0.15) return;
+          const candidatos = doMes.filter((x) => x.valor > 0 && !x.projetado && !x.grupoCompra).sort((a, b) => ((b.dataCompra || '') < (a.dataCompra || '') ? -1 : 1)).slice(0, 6);
+          let achou = null;
+          for (let i = 0; i < candidatos.length && !achou; i++) {
+            if (Math.abs(candidatos[i].valor - sobra) < 0.01) achou = [candidatos[i]];
+            for (let j = i + 1; j < candidatos.length && !achou; j++) if (Math.abs(candidatos[i].valor + candidatos[j].valor - sobra) < 0.01) achou = [candidatos[i], candidatos[j]];
+          }
+          (achou || []).forEach((x) => { x.mesRef = U.mesAdd(m, 1); x.data = U.dataNoMes(x.mesRef, d.venc || 10); x.observacoes += ' · ficou para a fatura seguinte (o banco fechou antes desta compra)'; });
+        });
+      }
       // Modo banco: fatura que o banco já FECHOU tem de bater com o valor oficial. O que faltar (parcelas de compras antigas,
       // juros, tarifas, IOF) entra como um ajuste automático.
       if (banco) {
