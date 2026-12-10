@@ -288,11 +288,14 @@
     dados = dados || OF.dados(); if (!dados) return null;
     const st = App.store.state, mapa = OF.mapa(), ex = st.meta.excluidos || {};
     const { desejados, cartoesOps } = planejar(dados);
+    const auto = App.store.getMeta('ofRemovidosAuto', {}) || {}, migrado = !!App.store.getMeta('ofMigracao14', false);
     // ao trocar o modo, compras que não devem mais existir saem logo abaixo (fora de "desejados")
     const ops = cartoesOps.slice(); let novos = 0, alterados = 0, removidos = 0;
     desejados.forEach((n, id) => {
       delete n._srcJ;
-      if (ex[id]) return;                                   // apagado de propósito no painel
+      // apagado de propósito no painel? Remoções feitas pelo próprio Open Finance (compra que mudou de mês, fatura que fechou…)
+      // não contam: se o banco volta a mandar a compra, ela volta. Versões antigas não anotavam isso: na 1ª vez, tudo volta.
+      if (ex[id] && migrado && !(auto[id] && auto[id] >= ex[id].t - 60000)) return;
       const a = st.lancamentos.find((l) => l.id === id);
       // compra nova entra pendente; quem marca a fatura como paga é o pagamento informado pelo banco (ou vocês, à mão)
       if (!a) { ops.push({ store: 'lancamentos', item: Object.assign({ criadoEm: Date.now(), situacao: 'pendente' }, n) }); novos++; return; }
@@ -309,7 +312,15 @@
       const trocouModo = mapa[l.ofConta] && (mapa[l.ofConta].modo || 'novas') !== (l.ofModo || 'novas');
       if (semMapa || sumiu || trocouModo || (mapa[l.ofConta] && mapa[l.ofConta].cartaoId !== l.cartaoId)) { ops.push({ store: 'lancamentos', del: true, id: l.id }); removidos++; }
     });
+    const autoRemovidos = ops.filter((o) => o.del && o.store === 'lancamentos').map((o) => o.id);
     if (ops.length) await App.store.aplicarLote(ops);
+    if (autoRemovidos.length) {
+      const agora = Date.now(), limite = agora - 150 * 864e5, novo = {};
+      Object.keys(auto).forEach((k) => { if (auto[k] > limite) novo[k] = auto[k]; });
+      autoRemovidos.forEach((id) => { novo[id] = agora; });
+      await App.store.setMeta('ofRemovidosAuto', novo);
+    }
+    if (!migrado) await App.store.setMetaSilencioso('ofMigracao14', true); // cada aparelho faz a conferência uma vez
     // depois das compras: pagamentos de fatura que o banco informou
     const pg = App.store.getMeta('ofMarcarPagas', true) !== false ? planejarPagamentos(dados) : { ops: desfazerPagamentos(), quitadas: [] };
     if (pg.ops.length) await App.store.aplicarLote(pg.ops);
