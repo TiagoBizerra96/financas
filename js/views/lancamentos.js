@@ -9,9 +9,9 @@
   function opcoesCategoria(tipo) {
     return App.store.state.categorias.filter((c) => (tipo === 'receita' ? c.grupo === 'receita' : c.grupo !== 'receita')).sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => c.nome);
   }
-  function form(l) {
+  function form(l, duplicata) {
     const st = App.store.state;
-    const novo = !l;
+    const novo = !l || !!duplicata;
     l = l || { tipo: 'despesa', data: U.hojeISO(), situacao: 'pago', categoria: 'Alimentação', formaPagamento: 'Pix' };
     const mesesFat = []; for (let i = 0; i <= 13; i++) mesesFat.push(U.mesAdd(U.mesAtual(), i));
     return '<div class="form-grid">' +
@@ -24,7 +24,7 @@
       ui.field('Mês de referência', ui.input('mesRef', l.mesRef || U.mesDeData(l.data), 'type="month"'), 'Mês em que a conta entra no orçamento', 'f-mesref') +
       ui.field('Forma de pagamento', ui.select('formaPagamento', [''].concat(FORMAS), l.formaPagamento || '')) +
       (novo ? ui.field('Parcelas', ui.select('parcelasCompra', Array.from({ length: 24 }, (_, i) => ({ v: i + 1, t: i ? (i + 1) + '× sem juros' : 'À vista (1×)' })), 1), '', 'f-compra') +
-        ui.field('1ª parcela na fatura de', ui.select('faturaInicial', mesesFat.map((m) => ({ v: m, t: U.mesLongo(m) })), U.mesAdd(U.mesAtual(), 1)), 'Depois do fechamento, a compra cai na fatura seguinte', 'f-compra') : '') +
+        ui.field('1ª parcela na fatura de', ui.select('faturaInicial', mesesFat.map((m) => ({ v: m, t: U.mesLongo(m) })), duplicata && l.cartaoId && l.mesRef && U.mesDiff(U.mesAtual(), l.mesRef) >= 0 ? l.mesRef : U.mesAdd(U.mesAtual(), 1)), 'Depois do fechamento, a compra cai na fatura seguinte', 'f-compra') : '') +
       ui.field('Cartão utilizado', ui.select('cartaoId', [{ v: '', t: '— nenhum —' }].concat(st.cartoes.filter((c) => !c.encerrado || c.id === l.cartaoId).sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => ({ v: c.id, t: c.nome }))), l.cartaoId || ''), '', 'f-cartao') +
       (!l.id ? ui.field('Repetir', ui.select('repetir', [{ v: '1', t: 'Só este mês' }].concat([2, 3, 6, 12].map((n) => ({ v: n, t: 'Por ' + n + ' meses' }))), '1'), 'Cria um lançamento por mês', 'f-repetir') : '') +
       (novo ? '<p class="hint full" id="dicaForma"></p>' : '') +
@@ -79,8 +79,15 @@
     return { o, repetir: +v.repetir || 1, parcelasCompra: +v.parcelasCompra || 1, faturaInicial: v.faturaInicial, compraCartao: !base.id || !App.store.state.lancamentos.some((x) => x.id === base.id) ? (v.formaPagamento === 'Cartão de crédito' && v.tipo === 'despesa' && !!v.parcelasCompra) : false, cartaoSel: v.cartaoId };
   }
 
-  App.editarLancamento = (l) => ui.modal({ titulo: l ? 'Editar lançamento' : 'Novo lançamento', corpo: form(l), aoAbrir: ligarForm, botoes: [
+  /** Duplicar: abre um lançamento NOVO já preenchido com as informações deste (fica pendente; dá para mudar tudo antes de salvar). */
+  App.duplicarLancamento = (l) => {
+    const copia = { tipo: l.tipo, descricao: String(l.descricao || '').replace(/\s*\(\d+\/\d+\)\s*$/, ''), categoria: l.categoria, valor: l.valor, data: l.dataCompra || l.data, mesRef: l.mesRef,
+      formaPagamento: l.formaPagamento || (l.cartaoId ? 'Cartão de crédito' : ''), cartaoId: l.cartaoId || '', observacoes: l.observacoes && l.origem === 'manual' ? l.observacoes : '', situacao: 'pendente' };
+    App.editarLancamento(null, copia);
+  };
+  App.editarLancamento = (l, copia) => ui.modal({ titulo: copia ? 'Duplicar lançamento' : l ? 'Editar lançamento' : 'Novo lançamento', corpo: copia ? form(copia, true) : form(l), aoAbrir: ligarForm, botoes: [
     ...(l && !l.cartaoId ? [{ texto: l.tipo === 'receita' ? 'Parar de receber…' : 'Parar de pagar…', classe: 'danger', acao: async () => ((await App.pararDePagar(l)) ? undefined : false) }] : []),
+    ...(l ? [{ texto: 'Duplicar', acao: () => { setTimeout(() => App.duplicarLancamento(l), 60); } }] : []),
     { texto: 'Cancelar' },
     { texto: 'Salvar', classe: 'primary', acao: async (m) => {
       const r = validar(m, l || { id: 'lan-' + U.uid(), origem: 'manual', criadoEm: Date.now() }); if (!r) return false;
@@ -170,7 +177,7 @@
             '<td>' + U.esc(l.categoria) + '</td><td>' + U.esc(l.formaPagamento || '—') + (l.cartaoId && cartoes.get(l.cartaoId) ? '<span class="sub">' + U.esc(cartoes.get(l.cartaoId)) + '</span>' : '') + '</td>' +
             '<td class="num ' + (l.tipo === 'receita' ? 'pos' : '') + '">' + (l.tipo === 'receita' ? '+ ' : '') + U.brl(l.valor) + '</td>' +
             '<td><button class="chip ' + (ok(l) ? 'on' : 'off') + '" data-sit="' + l.id + '" title="Clique para alterar">' + (ok(l) ? (l.tipo === 'receita' ? 'recebido' : 'pago') : parcial(l) ? 'parcial: ' + U.brl0(App.F.valorPago(l)) : (l.tipo === 'receita' ? 'a receber' : 'pendente')) + '</button>' + (venc ? ' <span class="pill bad">vencida</span>' : '') + '</td>' +
-            '<td class="actions"><button class="btn sm" data-ed="' + l.id + '" aria-label="Editar">' + ui.icon('edit') + '</button><button class="btn sm danger" data-del="' + l.id + '" aria-label="Excluir">' + ui.icon('trash') + '</button></td></tr>';
+            '<td class="actions" style="white-space:nowrap"><button class="btn sm" data-ed="' + l.id + '" aria-label="Editar" title="Editar">' + ui.icon('edit') + '</button><button class="btn sm" data-dup="' + l.id + '" aria-label="Duplicar" title="Duplicar">' + ui.icon('copy') + '</button><button class="btn sm danger" data-del="' + l.id + '" aria-label="Excluir">' + ui.icon('trash') + '</button></td></tr>';
         }).join('') || '<tr><td colspan="8" class="muted">Nenhum lançamento com esses filtros.</td></tr>') +
         '</tbody>' + (lista.length ? '<tfoot><tr class="total"><td></td><td colspan="4">Total (receitas − despesas)</td><td class="num">' + U.brl(rec - desp) + '</td><td colspan="2"></td></tr></tfoot>' : '') + '</table></div>' +
         (lista.length > LIM ? '<p class="hint">Mostrando ' + LIM + ' de ' + lista.length + '. Use os filtros para ver o restante.</p>' : '') + '</section>';
@@ -184,6 +191,7 @@
       view.querySelector('#fOri').addEventListener('change', (e) => set('origem', e.target.value));
       view.querySelector('#fBusca').addEventListener('input', U.debounce((e) => { filtro.busca = e.target.value; App.render(); const b = document.getElementById('fBusca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, 300));
       view.querySelectorAll('[data-ed]').forEach((b) => b.addEventListener('click', () => App.editarLancamento(st.lancamentos.find((l) => l.id === b.dataset.ed))));
+      view.querySelectorAll('[data-dup]').forEach((b) => b.addEventListener('click', () => App.duplicarLancamento(st.lancamentos.find((l) => l.id === b.dataset.dup))));
       view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => excluir([b.dataset.del])));
       view.querySelectorAll('[data-sit]').forEach((b) => b.addEventListener('click', async () => { const l = st.lancamentos.find((x) => x.id === b.dataset.sit);
         const estava = ok(l);
