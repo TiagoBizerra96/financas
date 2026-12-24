@@ -40,7 +40,14 @@
   F.valorPago = (l) => (l.situacao === 'pago' ? l.valor : l.valor < 0 ? 0 : Math.min(l.valor, U.sum(l.pagamentos || [], (p) => +p.valor || 0)));
   /** pago · parcial · pendente */
   F.situacaoDe = (l) => (l.situacao === 'pago' ? 'pago' : (l.pagamentos || []).length && F.valorPago(l) > 0.004 ? 'parcial' : 'pendente');
-  F.recebida = (l) => l.situacao === 'pago' || (l.situacaoPresumida !== false && l.data <= U.hojeISO());
+  F.recebida = (l) => l.situacao === 'pago' || (l.situacaoPresumida !== false && F.dataDoDinheiro(l) <= U.hojeISO());
+  /** Data em que o dinheiro cai na conta: a informada na receita ("Dinheiro na conta em"); sem ela, a data do lançamento.
+   *  Se a data estiver longe do mês de referência (ano digitado errado, ex.: 05/01/2026 em jan/2027), usa o mesmo dia no mês de referência. */
+  F.dataDoDinheiro = (l) => {
+    if (l.dataDisponivel) return l.dataDisponivel;
+    if (l.data && l.mesRef && Math.abs(U.mesDiff(U.mesDeData(l.data), l.mesRef)) > 1) return U.dataNoMes(l.mesRef, +l.data.slice(8, 10) || 1);
+    return l.data;
+  };
   /**
    * Caixa do mês: o que já entrou menos o que já foi pago. Cai na hora em que uma conta é marcada como paga
    * ou uma compra no Pix/débito/dinheiro é lançada.
