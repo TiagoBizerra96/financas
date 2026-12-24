@@ -22,15 +22,16 @@
   /** Tudo que falta pagar (e receber) entre duas datas. Fatura de cartão = uma linha por cartão e mês. */
   function montar(ini, fim, diasVencidas) {
     const st = App.store.state, hoje = U.hojeISO(), limiteVencidas = diasVencidas === 0 ? '0000-00-00' : somaDias(hoje, -(diasVencidas || 90));
-    const pagar = [], receber = [], vencidas = [], naoRecebidas = [];
+    const pagar = [], receber = [], vencidas = [], naoRecebidas = [], pagosMap = new Map();
     const faturas = new Map();
     st.lancamentos.forEach((l) => {
       if (!l.data) return;
       if (l.tipo === 'receita') {
         // A receber = ainda não entrou no "disponível agora". Vale a data em que o dinheiro cai na conta.
         const d = F.dataDoDinheiro(l), mesAtual = U.mesAtual();
-        // Já recebida (marcada ou com data passada) = já está no saldo do mês dela (ver "Saldo antes do período"), não entra de novo aqui.
-        if (F.recebida(l) || !(l.valor > 0)) return;
+        const jaNoCaixa = l.mesRef === mesAtual && F.recebida(l);
+        const naoEntrou = l.situacao !== 'pago' ? !F.recebida(l) : (l.mesRef !== mesAtual && d > hoje); // marcada recebida num mês futuro
+        if (jaNoCaixa || !naoEntrou || !(l.valor > 0)) return;
         if (d < hoje) { if (d >= limiteVencidas) naoRecebidas.push({ id: l.id, data: d, descricao: l.descricao, valor: l.valor, categoria: l.categoria, l }); } // devia ter entrado e não entrou → Pendências
         else if (d >= ini && d <= fim) receber.push({ id: l.id, data: d, descricao: l.descricao, valor: l.valor, categoria: l.categoria });
         return;
@@ -38,6 +39,14 @@
       if (l.tipo !== 'despesa') return;
       const falta = U.round2(l.valor - F.valorPago(l));
       const card = l.cartaoId && st.cartoes.find((c) => c.id === l.cartaoId);
+      // Já pago (inteiro ou parte) com data no período: continua abatendo do saldo do período.
+      // No mês atual isso já está no "Disponível agora" (recebido − pago), então só conta o que é de outro mês.
+      const jaPago = U.round2(F.valorPago(l));
+      if (jaPago > 0.004 && l.valor > 0 && l.mesRef !== U.mesAtual() && l.data >= ini && l.data <= fim) {
+        const kp = card && card.tipo !== 'emprestimo' ? 'f:' + card.id + '|' + l.mesRef : 'l:' + l.id;
+        const pg = pagosMap.get(kp) || { chave: 'p' + kp, tipo: 'pago', descricao: card && card.tipo !== 'emprestimo' ? 'Fatura ' + card.nome : l.descricao, data: l.data, valor: 0, n: 0, grupo: card ? 'cartao' : App.Categorias.grupoDe(l) };
+        pg.valor = U.round2(pg.valor + jaPago); pg.n++; if (l.data < pg.data) pg.data = l.data; pagosMap.set(kp, pg);
+      }
       if (falta <= 0.004 && !(card && l.valor < 0 && l.situacao !== 'pago')) return; // estorno no cartão abate a fatura
       if (card && card.tipo !== 'emprestimo') {
         const k = card.id + '|' + l.mesRef;
@@ -66,7 +75,8 @@
       });
     });
     const ord = (a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor);
-    return { pagar: pagar.sort(ord), receber: receber.sort(ord), vencidas: vencidas.sort(ord), naoRecebidas: naoRecebidas.sort(ord) };
+    const pagos = [...pagosMap.values()].map((x) => Object.assign(x, { descricao: x.descricao + (x.n > 1 ? ' · ' + x.n + ' lançamentos' : '') }));
+    return { pagar: pagar.sort(ord), receber: receber.sort(ord), vencidas: vencidas.sort(ord), naoRecebidas: naoRecebidas.sort(ord), pagos: pagos.sort(ord) };
   }
   /**
    * Sugestão de pagamentos: começa com o disponível agora e, a cada receita (na data em que o dinheiro cai na conta),
@@ -105,7 +115,7 @@
   }
 
   function painelSugestao(s, linhaItem) {
-    const bl = s.blocos.filter((b) => b.contas.length || !b.fonte.agora || Math.abs(b.entra) > 0.004);
+    const bl = s.blocos.filter((b) => !b.fonte.oculto && (b.contas.length || !b.fonte.agora || Math.abs(b.entra) > 0.004));
     if (!bl.length && !s.semDinheiro.length) return '';
     const st = { 'em-dia': '<span class="pill good">antes de vencer</span>', vencida: '<span class="pill bad">já vencida</span>' };
     const linha = (c) => '<div class="ag-item"><span class="dot g-' + (c.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(c.descricao) +
@@ -190,30 +200,29 @@
       if (!App.store.state.lancamentos.length) { view.innerHTML = ui.semDados(); return; }
       acoes.innerHTML = '';
       const [ini, fim] = periodo();
-      const { pagar, receber, vencidas } = montar(ini, fim);
+      const { pagar, receber, vencidas, pagos } = montar(ini, fim);
+      const totPago = U.round2(U.sum(pagos, (x) => x.valor));
       const totPagar = U.round2(U.sum(pagar, (x) => x.valor)), totVenc = U.round2(U.sum(vencidas, (x) => x.valor)), totRec = U.round2(U.sum(receber, (x) => x.valor));
-      // Saldo antes do período (nunca vem de mês anterior; contas vencidas não entram — ficam em Pendências):
-      //  1) o que JÁ foi recebido − o que JÁ foi pago (inclusive parcial) nos meses do período — o mesmo "Disponível agora" do Dashboard;
-      //  2) + o que ainda vai entrar − o que ainda vai sair do começo do mês (ou de hoje) até a véspera do período.
-      //     Ex.: 20 a 31/01 começa com (recebido − pago em janeiro) + (a receber − a pagar de 01 a 19/01).
+      // Sobra que vem antes do período, sempre DENTRO do mesmo mês (saldo de outro mês e contas vencidas não entram — ficam em Pendências):
+      //  - mês atual: disponível agora (recebido − pago neste mês) + o que entra e sai de hoje até a véspera do período;
+      //  - mês futuro: o que entra − o que sai do dia 1º do mês até a véspera do período (ex.: 20 a 31/01 começa com a sobra de 01 a 19/01).
       const hoje = U.hojeISO(), mesIni = U.mesDeData(ini), mesAtual = U.mesAtual(), vespera = somaDias(ini, -1);
-      const mesesDoPeriodo = U.mesRange(mesIni, U.mesDeData(fim));
-      const caixas = mesesDoPeriodo.map((m) => ({ m, c: F.caixaMes(m) }));
-      const recebidoJa = U.round2(U.sum(caixas, (x) => x.c.recebido)), pagoJa = U.round2(U.sum(caixas, (x) => x.c.pago));
-      const base = U.round2(recebidoJa - pagoJa);
-      const de0 = mesIni === mesAtual ? hoje : mesIni + '-01';
-      const antes = vespera >= de0 && U.mesDiff(mesAtual, mesIni) >= 0 ? montar(de0, vespera) : { pagar: [], receber: [] };
-      const r0 = U.round2(U.sum(antes.receber, (x) => x.valor)), p0 = U.round2(U.sum(antes.pagar, (x) => x.valor));
-      const disp = U.round2(base + r0 - p0);
-      const nomeMeses = mesesDoPeriodo.length > 1 ? U.mesLabel(mesesDoPeriodo[0]) + ' a ' + U.mesLabel(mesesDoPeriodo[mesesDoPeriodo.length - 1]) : U.mesLongo(mesIni);
-      const rotIni = 'Saldo antes do período';
-      const subIni = 'já recebido ' + U.brl(recebidoJa) + ' − já pago ' + U.brl(pagoJa) + ' em ' + nomeMeses +
-        (antes.receber.length || antes.pagar.length ? ' · de ' + U.dataBR(de0) + ' a ' + U.dataBR(vespera) + ': a receber ' + U.brl(r0) + ' − a pagar ' + U.brl(p0) : '');
+      let disp = 0, rotIni = '', subIni = '';
+      if (U.mesDiff(mesAtual, mesIni) >= 0 && (mesIni === mesAtual || vespera >= mesIni + '-01')) {
+        const atual = mesIni === mesAtual, de0 = atual ? hoje : mesIni + '-01';
+        const base = atual ? F.caixaMes(mesAtual).disponivel : 0;
+        const antes = vespera >= de0 ? montar(de0, vespera) : { pagar: [], receber: [], pagos: [] };
+        const r0 = U.sum(antes.receber, (x) => x.valor), p0 = U.round2(U.sum(antes.pagar, (x) => x.valor) + U.sum(antes.pagos, (x) => x.valor));
+        disp = U.round2(base + r0 - p0);
+        if (atual && vespera < hoje) { rotIni = 'Disponível agora'; subIni = 'recebido − pago em ' + U.mesLongo(mesAtual); }
+        else { rotIni = 'Sobra de ' + U.dataBR(atual ? hoje : de0) + ' a ' + U.dataBR(vespera); subIni = (atual ? 'disponível agora ' + U.brl(base) + ' + ' : '') + 'a receber ' + U.brl(r0) + ' − a pagar ' + U.brl(p0); }
+      }
       const usaDisp = !!rotIni;
-      const saldoFim = U.round2(disp + totRec - totPagar);
+      const saldoFim = U.round2(disp + totRec - totPagar - totPago);
       const chave = (iso) => (agrupar === 'semana' ? segunda(iso) : iso);
       const grupos = new Map();
       pagar.forEach((x) => { const k = chave(x.data); const g = grupos.get(k) || { k, itens: [], total: 0, receitas: 0 }; g.itens.push(x); g.total = U.round2(g.total + x.valor); grupos.set(k, g); });
+      pagos.forEach((x) => { const k = chave(x.data); const g = grupos.get(k) || { k, itens: [], total: 0, receitas: 0 }; g.itens.push(x); g.total = U.round2(g.total + x.valor); grupos.set(k, g); });
       receber.forEach((x) => { const k = chave(x.data); const g = grupos.get(k) || { k, itens: [], total: 0, receitas: 0 }; g.receitas = U.round2(g.receitas + x.valor); grupos.set(k, g); });
       const lista = [...grupos.values()].sort((a, b) => (a.k < b.k ? -1 : 1));
       let acum = 0, saldo = disp;
@@ -221,7 +230,7 @@
       const rotulo = (g) => (agrupar === 'semana' ? 'Semana de ' + U.dataBR(g.k) + ' a ' + U.dataBR(somaDias(g.k, 6)) : U.dataBR(g.k) + ' (' + diaSemana(g.k) + ')' + (g.k === U.hojeISO() ? ' · hoje' : ''));
       const presets = [['7', 'Próximos 7 dias'], ['15', 'Próximos 15 dias'], ['30', 'Próximos 30 dias'], ['mes', 'Até o fim do mês'], ['prox', 'Próximo mês'], ['livre', 'Escolher datas']];
       const linhaItem = (x) => '<div class="ag-item"><span class="dot g-' + (x.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(x.descricao) + (x.parcial ? ' <span class="pill warn">parcial</span>' : '') + '</span>' +
-        '<span class="ag-val">' + U.brl(x.valor) + '</span>' + (x.tipo !== 'divida' ? '<button class="btn sm" data-pg="' + U.esc(x.chave) + '">' + ui.icon('check') + 'Paga</button>' : '<a class="btn sm" href="#dividas">Registrar</a>') + '</div>';
+        '<span class="ag-val">' + U.brl(x.valor) + '</span>' + (x.tipo === 'pago' ? '<span class="pill good">' + ui.icon('check') + ' já pago</span>' : x.tipo !== 'divida' ? '<button class="btn sm" data-pg="' + U.esc(x.chave) + '">' + ui.icon('check') + 'Paga</button>' : '<a class="btn sm" href="#dividas">Registrar</a>') + '</div>';
 
       view.innerHTML = App.avisosPlanilha() +
         '<section class="panel" style="padding:12px 16px"><div class="chips" role="group" aria-label="Período">' +
@@ -234,14 +243,15 @@
         '<section class="kpis">' +
         (usaDisp ? ui.kpi({ rotulo: rotIni, valor: U.brl(disp), icone: 'cash', nivel: disp < 0 ? 'bad' : '', sub: subIni, titulo: 'Sobra que vem de antes do período, só dentro do mesmo mês. Contas vencidas não entram (ficam em Pendências).' }) : '') +
         ui.kpi({ rotulo: 'A pagar no período', valor: U.brl(totPagar), icone: 'calendar', sub: pagar.length + ' conta(s) de ' + U.dataBR(ini) + ' a ' + U.dataBR(fim) }) +
+        (pagos.length ? ui.kpi({ rotulo: 'Já pago no período', valor: U.brl(totPago), icone: 'check', sub: pagos.length + ' conta(s) já marcada(s) como paga(s) — abatem da sobra' }) : '') +
 
         ui.kpi({ rotulo: 'A receber no período', valor: U.brl(totRec), icone: 'wallet', sub: receber.length ? receber.length + ' receita(s) ainda não recebida(s)' : 'nenhuma receita prevista' }) +
         ui.kpi({ rotulo: 'Sobra no fim do período', valor: U.brl(saldoFim), icone: 'cash', nivel: saldoFim < 0 ? 'bad' : 'good',
-          sub: (usaDisp ? U.brl(disp) + ' de antes + ' : '') + 'a receber − a pagar no período',
+          sub: (usaDisp ? U.brl(disp) + ' de antes + ' : '') + 'a receber − a pagar' + (pagos.length ? ' − já pago' : '') + ' no período',
           titulo: 'Sobra de antes do período (mesmo mês) + receitas ainda não recebidas no período − contas a pagar no período. Saldo de outro mês e contas vencidas não entram.' }) +
         '</section>' +
 
-        painelSugestao(sugerir(disp, receber, pagar, rotIni, ini), linhaItem) +
+        painelSugestao(sugerir(U.round2(disp - totPago), receber, pagar, pagos.length ? (rotIni ? rotIni + ' − já pago no período' : 'Já pago no período') : rotIni, ini), linhaItem) +
 
         '<div class="grid g-2-1"><section class="panel"><h2>Contas por ' + (agrupar === 'semana' ? 'semana' : 'data') + '</h2>' +
         (lista.length ? lista.map((g) => '<div class="ag-dia"><div class="ag-head"><b>' + rotulo(g) + '</b><span>' + (g.total ? '<b>' + U.brl(g.total) + '</b>' : '') +
