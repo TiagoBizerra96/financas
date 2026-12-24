@@ -27,8 +27,13 @@
     st.lancamentos.forEach((l) => {
       if (!l.data) return;
       if (l.tipo === 'receita') {
-        if (l.data >= ini && l.data <= fim && l.situacao !== 'pago' && !(l.data <= hoje && l.situacaoPresumida !== false))
-          receber.push({ data: l.data, descricao: l.descricao, valor: l.valor });
+        // A receber = ainda não entrou no "disponível agora". Vale a data em que o dinheiro cai na conta.
+        const d = F.dataDoDinheiro(l), mesAtual = U.mesAtual();
+        const jaNoCaixa = l.mesRef === mesAtual && F.recebida(l);
+        const naoEntrou = l.situacao !== 'pago' ? !F.recebida(l) : (l.mesRef !== mesAtual && d > hoje); // marcada recebida num mês futuro
+        if (jaNoCaixa || !naoEntrou || !(l.valor > 0)) return;
+        if (d >= ini && d <= fim) receber.push({ id: l.id, data: d, descricao: l.descricao, valor: l.valor, categoria: l.categoria });
+        else if (d < hoje && d >= limiteVencidas && fim >= hoje) receber.push({ id: l.id, data: hoje, descricao: l.descricao, valor: l.valor, categoria: l.categoria, atrasada: d }); // devia ter entrado e não entrou
         return;
       }
       if (l.tipo !== 'despesa') return;
@@ -64,12 +69,61 @@
     const ord = (a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor);
     return { pagar: pagar.sort(ord), receber: receber.sort(ord), vencidas: vencidas.sort(ord) };
   }
-  App.agenda = { montar, periodo: () => periodo() };
+  /**
+   * Sugestão de pagamentos: começa com o disponível agora e, a cada receita (na data em que o dinheiro cai na conta),
+   * paga as contas em ordem de vencimento — vencidas primeiro. Diz com qual dinheiro pagar cada conta, se dá para pagar
+   * antes de vencer, se vai atrasar esperando a próxima receita ou se falta dinheiro no período.
+   */
+  function sugerir(disp, receber, contas) {
+    const hoje = U.hojeISO();
+    const fontes = [{ id: 'agora', data: hoje, descricao: 'Disponível agora', valor: U.round2(disp), agora: true }]
+      .concat(receber.slice().sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0)));
+    const blocos = fontes.map((f) => ({ fonte: f, contas: [], entra: f.valor, sobra: 0 }));
+    const fila = contas.slice().sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor));
+    let i = 0, caixa = blocos[0].entra;
+    const semDinheiro = [];
+    for (const c of fila) {
+      while (caixa < c.valor - 0.004 && i < blocos.length - 1) { i++; caixa = U.round2(caixa + blocos[i].entra); }
+      if (caixa < c.valor - 0.004) { semDinheiro.push(Object.assign({}, c)); continue; }
+      const quando = blocos[i].fonte.data > hoje ? blocos[i].fonte.data : hoje;
+      const status = c.data < hoje ? 'vencida' : quando > c.data ? 'atrasa' : 'em-dia';
+      blocos[i].contas.push(Object.assign({}, c, { pagarEm: quando, status, diasAtraso: status === 'atrasa' ? Math.round((Date.parse(quando) - Date.parse(c.data)) / 864e5) : 0 }));
+      caixa = U.round2(caixa - c.valor);
+      blocos[i].sobra = caixa;
+    }
+    if (semDinheiro.length) semDinheiro[0].parcialPossivel = Math.max(0, U.round2(caixa));
+    // sobra depois de cada receita (mesmo das que não pagaram nada)
+    let acum = 0; blocos.forEach((b) => { acum = U.round2(acum + b.entra - U.sum(b.contas, (x) => x.valor)); b.sobra = acum; });
+    const falta = U.round2(U.sum(semDinheiro, (x) => x.valor) - Math.max(0, acum));
+    return { blocos, semDinheiro, falta: Math.max(0, falta), sobraFinal: acum };
+  }
+  App.agenda = { montar, sugerir, periodo: () => periodo() };
 
   async function marcarPago(item) {
     if (item.tipo === 'divida') { location.hash = '#dividas'; return; }
     await App.store.putMany('lancamentos', item.itens.map((l) => Object.assign({}, l, { situacao: 'pago', situacaoPresumida: false })));
     ui.toast(item.descricao.split(' · ')[0] + ' marcada como paga.', 'good');
+  }
+
+  function painelSugestao(s, linhaItem) {
+    const bl = s.blocos.filter((b) => b.contas.length || !b.fonte.agora || Math.abs(b.entra) > 0.004);
+    if (!bl.length && !s.semDinheiro.length) return '';
+    const st = { 'em-dia': '<span class="pill good">antes de vencer</span>', vencida: '<span class="pill bad">já vencida</span>' };
+    const linha = (c) => '<div class="ag-item"><span class="dot g-' + (c.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(c.descricao) +
+      ' <small class="muted">vence ' + U.dataBR(c.data) + '</small> ' + (c.status === 'atrasa' ? '<span class="pill warn">atrasa ' + c.diasAtraso + ' dia(s)</span>' : st[c.status]) + '</span>' +
+      '<span class="ag-val">' + U.brl(c.valor) + '</span></div>';
+    const cab = (b) => b.fonte.agora ? '<b>Com o disponível agora</b> <span class="' + (b.entra < 0 ? 'neg' : 'pos') + '">' + U.brl(b.entra) + '</span>' + (b.entra < 0 ? ' <small class="muted">(negativo: a próxima receita cobre isso primeiro)</small>' : '')
+      : '<b>Quando cair ' + U.esc(b.fonte.descricao) + '</b> · ' + U.dataBR(b.fonte.data) + ' (' + diaSemana(b.fonte.data) + ')' + (b.fonte.atrasada ? ' <span class="pill warn">era para ' + U.dataBR(b.fonte.atrasada) + '</span>' : '') +
+        ' <span class="pos">+ ' + U.brl(b.entra) + '</span>' + (b.fonte.id ? ' <button class="btn sm" data-rec="' + U.esc(b.fonte.id) + '" title="Mudar a data em que esse dinheiro cai">' + ui.icon('edit') + 'mudar data</button>' : '');
+    return '<section class="panel"><div class="panel-head"><h2 style="margin:0">Sugestão: o que pagar com cada dinheiro</h2>' +
+      (s.falta > 0 ? '<span class="pill bad">faltam ' + U.brl(s.falta) + '</span>' : '<span class="pill good">o dinheiro dá</span>') + '</div>' +
+      '<p class="hint" style="margin-top:0">Paga primeiro as que vencem antes, usando o dinheiro na data em que ele cai na conta. Para mudar essa data, edite a receita (campo <b>Dinheiro na conta em</b>).</p>' +
+      bl.map((b) => '<div class="ag-dia"><div class="ag-head"><span>' + cab(b) + '</span></div>' +
+        (b.contas.length ? b.contas.map(linha).join('') + '<div class="ag-foot">' + (b.fonte.agora ? 'pode pagar já' : 'pode pagar a partir de ' + U.dataBR(b.contas[0].pagarEm)) + ' · total ' + U.brl(U.sum(b.contas, (x) => x.valor)) + ' · ' : '<div class="ag-foot">nenhuma conta para este dinheiro · ') +
+        '<span class="' + (b.sobra < 0 ? 'neg' : 'pos') + '">sobra depois: ' + U.brl(b.sobra) + '</span></div></div>').join('') +
+      (s.semDinheiro.length ? '<div class="ag-dia"><div class="ag-head"><b class="neg">Sem dinheiro previsto no período</b></div>' + s.semDinheiro.map((c) => '<div class="ag-item"><span class="dot g-' + (c.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(c.descricao) +
+        ' <small class="muted">vence ' + U.dataBR(c.data) + '</small>' + (c.parcialPossivel > 0.004 ? ' <span class="pill warn">dá para pagar ' + U.brl(c.parcialPossivel) + ' (parcial)</span>' : '') + '</span><span class="ag-val">' + U.brl(c.valor) + '</span></div>').join('') +
+        '<div class="ag-foot">Aumente o período (outra receita pode chegar depois), negocie a data ou pague parcial.</div></div>' : '') + '</section>';
   }
 
   App.views.agenda = {
@@ -112,6 +166,8 @@
         (vencidas.length ? '<section class="panel"><div class="panel-head"><h2 style="margin:0">Vencidas sem pagar</h2><span class="pill bad">' + U.brl(totVenc) + '</span></div>' +
           vencidas.map((x) => '<div class="ag-dia"><div class="ag-data">' + U.dataBR(x.data) + '</div>' + linhaItem(x) + '</div>').join('') + '</section>' : '') +
 
+        painelSugestao(sugerir(disp, receber, vencidas.concat(pagar)), linhaItem) +
+
         '<div class="grid g-2-1"><section class="panel"><h2>Contas por ' + (agrupar === 'semana' ? 'semana' : 'data') + '</h2>' +
         (lista.length ? lista.map((g) => '<div class="ag-dia"><div class="ag-head"><b>' + rotulo(g) + '</b><span>' + (g.total ? '<b>' + U.brl(g.total) + '</b>' : '') +
           (g.receitas ? ' <span class="pos">+ ' + U.brl(g.receitas) + ' a receber</span>' : '') + '</span></div>' +
@@ -127,6 +183,7 @@
       view.querySelector('#agAte').addEventListener('change', datas);
       view.querySelector('[name=agAgr]').addEventListener('change', (e) => { agrupar = e.target.value; App.render(); });
       const todos = new Map(pagar.concat(vencidas).map((x) => [x.chave, x]));
+      view.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => App.editarLancamento(App.store.state.lancamentos.find((l) => l.id === b.dataset.rec))));
       view.querySelectorAll('[data-pg]').forEach((b) => b.addEventListener('click', () => marcarPago(todos.get(b.dataset.pg))));
       if (lista.length) Ch.render('chAg', { type: 'bar', data: { labels: lista.map((g) => (agrupar === 'semana' ? U.dataBR(g.k).slice(0, 5) : U.dataBR(g.k).slice(0, 5))), datasets: [
         { type: 'bar', label: 'A pagar', data: lista.map((g) => g.total), backgroundColor: Ch.alpha(Ch.cor.bad() || '#c2412d', 0.75), order: 2 },
