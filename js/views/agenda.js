@@ -74,9 +74,9 @@
    * paga as contas em ordem de vencimento — vencidas primeiro. Diz com qual dinheiro pagar cada conta, se dá para pagar
    * antes de vencer, se vai atrasar esperando a próxima receita ou se falta dinheiro no período.
    */
-  function sugerir(disp, receber, contas, usaDisp) {
+  function sugerir(disp, receber, contas, rotIni, dataIni) {
     const hoje = U.hojeISO();
-    const fontes = [{ id: 'agora', data: hoje, descricao: 'Disponível agora', valor: U.round2(disp), agora: true, oculto: usaDisp === false }]
+    const fontes = [{ id: 'agora', data: dataIni && dataIni > hoje ? dataIni : hoje, descricao: rotIni || 'Disponível agora', valor: U.round2(disp), agora: true, oculto: !rotIni && !(Math.abs(disp) > 0.004) }]
       .concat(receber.slice().sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0)));
     const blocos = fontes.map((f) => ({ fonte: f, contas: [], entra: f.valor, sobra: 0 }));
     const fila = contas.slice().sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor));
@@ -112,14 +112,14 @@
     const linha = (c) => '<div class="ag-item"><span class="dot g-' + (c.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(c.descricao) +
       ' <small class="muted">vence ' + U.dataBR(c.data) + '</small> ' + (c.status === 'atrasa' ? '<span class="pill warn">atrasa ' + c.diasAtraso + ' dia(s)</span>' : st[c.status]) + '</span>' +
       '<span class="ag-val">' + U.brl(c.valor) + '</span></div>';
-    const cab = (b) => b.fonte.agora ? '<b>Com o disponível agora</b> <span class="' + (b.entra < 0 ? 'neg' : 'pos') + '">' + U.brl(b.entra) + '</span>' + (b.entra < 0 ? ' <small class="muted">(negativo: a próxima receita cobre isso primeiro)</small>' : '')
+    const cab = (b) => b.fonte.agora ? '<b>Com: ' + U.esc(b.fonte.descricao) + '</b> <span class="' + (b.entra < 0 ? 'neg' : 'pos') + '">' + U.brl(b.entra) + '</span>' + (b.entra < 0 ? ' <small class="muted">(negativo: a próxima receita cobre isso primeiro)</small>' : '')
       : '<b>Quando cair ' + U.esc(b.fonte.descricao) + '</b> · ' + U.dataBR(b.fonte.data) + ' (' + diaSemana(b.fonte.data) + ')' + (b.fonte.atrasada ? ' <span class="pill warn">era para ' + U.dataBR(b.fonte.atrasada) + '</span>' : '') +
         ' <span class="pos">+ ' + U.brl(b.entra) + '</span>' + (b.fonte.id ? ' <button class="btn sm" data-rec="' + U.esc(b.fonte.id) + '" title="Mudar a data em que esse dinheiro cai">' + ui.icon('edit') + 'mudar data</button>' : '');
     return '<section class="panel"><div class="panel-head"><h2 style="margin:0">Sugestão: o que pagar com cada dinheiro</h2>' +
       (s.falta > 0 ? '<span class="pill bad">faltam ' + U.brl(s.falta) + '</span>' : '<span class="pill good">o dinheiro dá</span>') + '</div>' +
       '<p class="hint" style="margin-top:0">Só as contas do período (as vencidas ficam em Pendências). Paga primeiro as que vencem antes, usando o dinheiro na data em que ele cai na conta. Para mudar essa data, edite a receita (campo <b>Dinheiro na conta em</b>).</p>' +
       bl.map((b) => '<div class="ag-dia"><div class="ag-head"><span>' + cab(b) + '</span></div>' +
-        (b.contas.length ? b.contas.map(linha).join('') + '<div class="ag-foot">' + (b.fonte.agora ? 'pode pagar já' : 'pode pagar a partir de ' + U.dataBR(b.contas[0].pagarEm)) + ' · total ' + U.brl(U.sum(b.contas, (x) => x.valor)) + ' · ' : '<div class="ag-foot">nenhuma conta para este dinheiro · ') +
+        (b.contas.length ? b.contas.map(linha).join('') + '<div class="ag-foot">' + (b.fonte.agora && b.fonte.data <= U.hojeISO() ? 'pode pagar já' : 'pode pagar a partir de ' + U.dataBR(b.contas[0].pagarEm)) + ' · total ' + U.brl(U.sum(b.contas, (x) => x.valor)) + ' · ' : '<div class="ag-foot">nenhuma conta para este dinheiro · ') +
         '<span class="' + (b.sobra < 0 ? 'neg' : 'pos') + '">sobra depois: ' + U.brl(b.sobra) + '</span></div></div>').join('') +
       (s.semDinheiro.length ? '<div class="ag-dia"><div class="ag-head"><b class="neg">Sem dinheiro previsto no período</b></div>' + s.semDinheiro.map((c) => '<div class="ag-item"><span class="dot g-' + (c.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(c.descricao) +
         ' <small class="muted">vence ' + U.dataBR(c.data) + '</small>' + (c.parcialPossivel > 0.004 ? ' <span class="pill warn">dá para pagar ' + U.brl(c.parcialPossivel) + ' (parcial)</span>' : '') + '</span><span class="ag-val">' + U.brl(c.valor) + '</span></div>').join('') +
@@ -193,9 +193,21 @@
       const [ini, fim] = periodo();
       const { pagar, receber, vencidas } = montar(ini, fim);
       const totPagar = U.round2(U.sum(pagar, (x) => x.valor)), totVenc = U.round2(U.sum(vencidas, (x) => x.valor)), totRec = U.round2(U.sum(receber, (x) => x.valor));
-      // Saldo de outro mês não entra: só usa o "disponível agora" quando o período começa no mês atual. Vencidas ficam na aba Pendências.
-      const usaDisp = U.mesDeData(ini) === U.mesAtual() && fim >= U.hojeISO();
-      const disp = usaDisp ? F.caixaMes(U.mesAtual()).disponivel : 0;
+      // Sobra que vem antes do período, sempre DENTRO do mesmo mês (saldo de outro mês e contas vencidas não entram — ficam em Pendências):
+      //  - mês atual: disponível agora (recebido − pago neste mês) + o que entra e sai de hoje até a véspera do período;
+      //  - mês futuro: o que entra − o que sai do dia 1º do mês até a véspera do período (ex.: 20 a 31/01 começa com a sobra de 01 a 19/01).
+      const hoje = U.hojeISO(), mesIni = U.mesDeData(ini), mesAtual = U.mesAtual(), vespera = somaDias(ini, -1);
+      let disp = 0, rotIni = '', subIni = '';
+      if (U.mesDiff(mesAtual, mesIni) >= 0 && (mesIni === mesAtual || vespera >= mesIni + '-01')) {
+        const atual = mesIni === mesAtual, de0 = atual ? hoje : mesIni + '-01';
+        const base = atual ? F.caixaMes(mesAtual).disponivel : 0;
+        const antes = vespera >= de0 ? montar(de0, vespera) : { pagar: [], receber: [] };
+        const r0 = U.sum(antes.receber, (x) => x.valor), p0 = U.sum(antes.pagar, (x) => x.valor);
+        disp = U.round2(base + r0 - p0);
+        if (atual && vespera < hoje) { rotIni = 'Disponível agora'; subIni = 'recebido − pago em ' + U.mesLongo(mesAtual); }
+        else { rotIni = 'Sobra de ' + U.dataBR(atual ? hoje : de0) + ' a ' + U.dataBR(vespera); subIni = (atual ? 'disponível agora ' + U.brl(base) + ' + ' : '') + 'a receber ' + U.brl(r0) + ' − a pagar ' + U.brl(p0); }
+      }
+      const usaDisp = !!rotIni;
       const saldoFim = U.round2(disp + totRec - totPagar);
       const chave = (iso) => (agrupar === 'semana' ? segunda(iso) : iso);
       const grupos = new Map();
@@ -218,18 +230,16 @@
         '<label class="field" style="margin:0"><span>Mostrar por</span>' + ui.select('agAgr', [{ v: 'dia', t: 'Dia' }, { v: 'semana', t: 'Semana' }], agrupar) + '</label></div></section>' +
 
         '<section class="kpis">' +
+        (usaDisp ? ui.kpi({ rotulo: rotIni, valor: U.brl(disp), icone: 'cash', nivel: disp < 0 ? 'bad' : '', sub: subIni, titulo: 'Sobra que vem de antes do período, só dentro do mesmo mês. Contas vencidas não entram (ficam em Pendências).' }) : '') +
         ui.kpi({ rotulo: 'A pagar no período', valor: U.brl(totPagar), icone: 'calendar', sub: pagar.length + ' conta(s) de ' + U.dataBR(ini) + ' a ' + U.dataBR(fim) }) +
 
         ui.kpi({ rotulo: 'A receber no período', valor: U.brl(totRec), icone: 'wallet', sub: receber.length ? receber.length + ' receita(s) ainda não recebida(s)' : 'nenhuma receita prevista' }) +
         ui.kpi({ rotulo: 'Sobra no fim do período', valor: U.brl(saldoFim), icone: 'cash', nivel: saldoFim < 0 ? 'bad' : 'good',
-          sub: usaDisp ? 'disponível agora ' + U.brl(disp) + ' + a receber − a pagar' : 'a receber − a pagar no período (sem saldo de outro mês)',
-          titulo: usaDisp ? 'Disponível agora (recebido − pago no mês atual) + receitas ainda não recebidas no período − contas a pagar no período.' : 'Só as receitas e contas do período escolhido. O saldo de outros meses não entra.' }) +
+          sub: (usaDisp ? U.brl(disp) + ' de antes + ' : '') + 'a receber − a pagar no período',
+          titulo: 'Sobra de antes do período (mesmo mês) + receitas ainda não recebidas no período − contas a pagar no período. Saldo de outro mês e contas vencidas não entram.' }) +
         '</section>' +
 
-        (vencidas.length ? '<a class="panel aviso-pend" href="#pendencias" style="display:flex;justify-content:space-between;align-items:center;gap:10px;text-decoration:none;color:inherit;padding:12px 16px">' +
-          '<span>' + ui.icon('alert') + ' Há <b>' + vencidas.length + ' conta(s) vencida(s)</b> sem pagar. Elas não entram nesta conta: veja na aba <b>Pendências</b>.</span><span class="pill bad">' + U.brl(totVenc) + '</span></a>' : '') +
-
-        painelSugestao(sugerir(disp, receber, pagar, usaDisp), linhaItem) +
+        painelSugestao(sugerir(disp, receber, pagar, rotIni, ini), linhaItem) +
 
         '<div class="grid g-2-1"><section class="panel"><h2>Contas por ' + (agrupar === 'semana' ? 'semana' : 'data') + '</h2>' +
         (lista.length ? lista.map((g) => '<div class="ag-dia"><div class="ag-head"><b>' + rotulo(g) + '</b><span>' + (g.total ? '<b>' + U.brl(g.total) + '</b>' : '') +
@@ -238,7 +248,7 @@
           '<div class="ag-foot">acumulado ' + U.brl(g.acum) + ' · <span class="' + (g.saldo < 0 ? 'neg' : 'pos') + '">sobra depois: ' + U.brl(g.saldo) + '</span></div></div>').join('')
           : '<p class="muted">Nada a pagar neste período.</p>') + '</section>' +
         '<section class="panel"><h2>Quanto sai em cada ' + (agrupar === 'semana' ? 'semana' : 'data') + '</h2><div class="chart-box"><canvas id="chAg"></canvas></div>' +
-        '<p class="hint">Barras: valor a pagar. Linha: quanto sobra depois de cada pagamento' + (usaDisp ? ', partindo do disponível agora.' : ', partindo de zero (sem saldo de outro mês).') + '</p></section></div>';
+        '<p class="hint">Barras: valor a pagar. Linha: quanto sobra depois de cada pagamento, partindo de ' + (usaDisp ? 'a sobra de antes do período (' + U.brl(disp) + ').' : 'zero.') + '</p></section></div>';
 
       view.querySelectorAll('[data-pre]').forEach((b) => b.addEventListener('click', () => { preset = b.dataset.pre; if (preset === 'livre') { de = ini; ate = fim; } App.render(); }));
       const datas = () => { preset = 'livre'; de = view.querySelector('#agDe').value || ini; ate = view.querySelector('#agAte').value || fim; if (ate < de) ate = de; App.render(); };
