@@ -1,10 +1,10 @@
 /* Inicialização, navegação entre as seções e atualização automática das telas quando os dados mudam. */
 (function (App) {
-  App.VERSAO = '16 (20/12/2026)';
+  App.VERSAO = '18 (24/12/2026)';
   'use strict';
   const U = App.U, ui = App.ui;
   App.views = App.views || {};
-  const TITULOS = { dashboard: 'Dashboard', mensal: 'Análise mensal', contas: 'Contas a pagar', cartoes: 'Cartões e empréstimos', faturas: 'Faturas dos cartões', agenda: 'Pagamentos por data', fixas: 'Contas fixas', dividas: 'Simulador de dívidas',
+  const TITULOS = { dashboard: 'Dashboard', mensal: 'Análise mensal', contas: 'Contas a pagar', cartoes: 'Cartões e empréstimos', faturas: 'Faturas dos cartões', agenda: 'Pagamentos por data', pendencias: 'Pendências', fixas: 'Contas fixas', dividas: 'Simulador de dívidas',
     simulador: 'Simulador financeiro', simcartao: 'Simulador de cartão de crédito', lancamentos: 'Contas e despesas', projecao: 'Projeção anual', config: 'Configurações' };
   App.sel = { mes: null };
   let rotaAtual = null;
@@ -29,6 +29,7 @@
     const scroll = mudouRota ? 0 : window.scrollY;
     acoes.innerHTML = '';
     App.charts.destruirTodos();
+    try { if (App.atualizarBadgePendencias) App.atualizarBadgePendencias(); } catch (e) { /* só o número do menu */ }
     try { App.views[nome].render(view, acoes); }
     catch (e) { console.error(e); view.innerHTML = '<div class="banner bad">' + ui.icon('alert') + '<div><b>Algo deu errado ao montar esta tela.</b>' + U.esc(e.message) + '</div></div>'; }
     finally {
