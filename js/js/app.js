@@ -1,6 +1,6 @@
 /* Inicialização, navegação entre as seções e atualização automática das telas quando os dados mudam. */
 (function (App) {
-  App.VERSAO = '20 (24/12/2026)';
+  App.VERSAO = '21 (24/12/2026)';
   'use strict';
   const U = App.U, ui = App.ui;
   App.views = App.views || {};
