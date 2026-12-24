@@ -29,9 +29,8 @@
       if (l.tipo === 'receita') {
         // A receber = ainda não entrou no "disponível agora". Vale a data em que o dinheiro cai na conta.
         const d = F.dataDoDinheiro(l), mesAtual = U.mesAtual();
-        const jaNoCaixa = l.mesRef === mesAtual && F.recebida(l);
-        const naoEntrou = l.situacao !== 'pago' ? !F.recebida(l) : (l.mesRef !== mesAtual && d > hoje); // marcada recebida num mês futuro
-        if (jaNoCaixa || !naoEntrou || !(l.valor > 0)) return;
+        // Já recebida (marcada ou com data passada) = já está no saldo do mês dela (ver "Saldo antes do período"), não entra de novo aqui.
+        if (F.recebida(l) || !(l.valor > 0)) return;
         if (d < hoje) { if (d >= limiteVencidas) naoRecebidas.push({ id: l.id, data: d, descricao: l.descricao, valor: l.valor, categoria: l.categoria, l }); } // devia ter entrado e não entrou → Pendências
         else if (d >= ini && d <= fim) receber.push({ id: l.id, data: d, descricao: l.descricao, valor: l.valor, categoria: l.categoria });
         return;
@@ -106,7 +105,7 @@
   }
 
   function painelSugestao(s, linhaItem) {
-    const bl = s.blocos.filter((b) => !b.fonte.oculto && (b.contas.length || !b.fonte.agora || Math.abs(b.entra) > 0.004));
+    const bl = s.blocos.filter((b) => b.contas.length || !b.fonte.agora || Math.abs(b.entra) > 0.004);
     if (!bl.length && !s.semDinheiro.length) return '';
     const st = { 'em-dia': '<span class="pill good">antes de vencer</span>', vencida: '<span class="pill bad">já vencida</span>' };
     const linha = (c) => '<div class="ag-item"><span class="dot g-' + (c.grupo || 'fixa') + '"></span><span class="ag-desc">' + U.esc(c.descricao) +
@@ -193,20 +192,23 @@
       const [ini, fim] = periodo();
       const { pagar, receber, vencidas } = montar(ini, fim);
       const totPagar = U.round2(U.sum(pagar, (x) => x.valor)), totVenc = U.round2(U.sum(vencidas, (x) => x.valor)), totRec = U.round2(U.sum(receber, (x) => x.valor));
-      // Sobra que vem antes do período, sempre DENTRO do mesmo mês (saldo de outro mês e contas vencidas não entram — ficam em Pendências):
-      //  - mês atual: disponível agora (recebido − pago neste mês) + o que entra e sai de hoje até a véspera do período;
-      //  - mês futuro: o que entra − o que sai do dia 1º do mês até a véspera do período (ex.: 20 a 31/01 começa com a sobra de 01 a 19/01).
+      // Saldo antes do período (nunca vem de mês anterior; contas vencidas não entram — ficam em Pendências):
+      //  1) o que JÁ foi recebido − o que JÁ foi pago (inclusive parcial) nos meses do período — o mesmo "Disponível agora" do Dashboard;
+      //  2) + o que ainda vai entrar − o que ainda vai sair do começo do mês (ou de hoje) até a véspera do período.
+      //     Ex.: 20 a 31/01 começa com (recebido − pago em janeiro) + (a receber − a pagar de 01 a 19/01).
       const hoje = U.hojeISO(), mesIni = U.mesDeData(ini), mesAtual = U.mesAtual(), vespera = somaDias(ini, -1);
-      let disp = 0, rotIni = '', subIni = '';
-      if (U.mesDiff(mesAtual, mesIni) >= 0 && (mesIni === mesAtual || vespera >= mesIni + '-01')) {
-        const atual = mesIni === mesAtual, de0 = atual ? hoje : mesIni + '-01';
-        const base = atual ? F.caixaMes(mesAtual).disponivel : 0;
-        const antes = vespera >= de0 ? montar(de0, vespera) : { pagar: [], receber: [] };
-        const r0 = U.sum(antes.receber, (x) => x.valor), p0 = U.sum(antes.pagar, (x) => x.valor);
-        disp = U.round2(base + r0 - p0);
-        if (atual && vespera < hoje) { rotIni = 'Disponível agora'; subIni = 'recebido − pago em ' + U.mesLongo(mesAtual); }
-        else { rotIni = 'Sobra de ' + U.dataBR(atual ? hoje : de0) + ' a ' + U.dataBR(vespera); subIni = (atual ? 'disponível agora ' + U.brl(base) + ' + ' : '') + 'a receber ' + U.brl(r0) + ' − a pagar ' + U.brl(p0); }
-      }
+      const mesesDoPeriodo = U.mesRange(mesIni, U.mesDeData(fim));
+      const caixas = mesesDoPeriodo.map((m) => ({ m, c: F.caixaMes(m) }));
+      const recebidoJa = U.round2(U.sum(caixas, (x) => x.c.recebido)), pagoJa = U.round2(U.sum(caixas, (x) => x.c.pago));
+      const base = U.round2(recebidoJa - pagoJa);
+      const de0 = mesIni === mesAtual ? hoje : mesIni + '-01';
+      const antes = vespera >= de0 && U.mesDiff(mesAtual, mesIni) >= 0 ? montar(de0, vespera) : { pagar: [], receber: [] };
+      const r0 = U.round2(U.sum(antes.receber, (x) => x.valor)), p0 = U.round2(U.sum(antes.pagar, (x) => x.valor));
+      const disp = U.round2(base + r0 - p0);
+      const nomeMeses = mesesDoPeriodo.length > 1 ? U.mesLabel(mesesDoPeriodo[0]) + ' a ' + U.mesLabel(mesesDoPeriodo[mesesDoPeriodo.length - 1]) : U.mesLongo(mesIni);
+      const rotIni = 'Saldo antes do período';
+      const subIni = 'já recebido ' + U.brl(recebidoJa) + ' − já pago ' + U.brl(pagoJa) + ' em ' + nomeMeses +
+        (antes.receber.length || antes.pagar.length ? ' · de ' + U.dataBR(de0) + ' a ' + U.dataBR(vespera) + ': a receber ' + U.brl(r0) + ' − a pagar ' + U.brl(p0) : '');
       const usaDisp = !!rotIni;
       const saldoFim = U.round2(disp + totRec - totPagar);
       const chave = (iso) => (agrupar === 'semana' ? segunda(iso) : iso);
