@@ -22,6 +22,7 @@
       ui.field('Valor (R$)', ui.moneyInput('valor', l.valor)) +
       ui.field('Data', ui.input('data', l.data, 'type="date"')) +
       ui.field('Mês de referência', ui.input('mesRef', l.mesRef || U.mesDeData(l.data), 'type="month"'), 'Mês em que a conta entra no orçamento', 'f-mesref') +
+      ui.field('Dinheiro na conta em', ui.input('dataDisponivel', l.dataDisponivel || '', 'type="date"'), 'Quando você vai ter esse dinheiro. Vazio = na data acima. Usado em "Pagamentos por data" para sugerir o que pagar com ele.', 'f-receita') +
       ui.field('Forma de pagamento', ui.select('formaPagamento', [''].concat(FORMAS), l.formaPagamento || '')) +
       (novo ? ui.field('Parcelas', ui.select('parcelasCompra', Array.from({ length: 24 }, (_, i) => ({ v: i + 1, t: i ? (i + 1) + '× sem juros' : 'À vista (1×)' })), 1), '', 'f-compra') +
         ui.field('1ª parcela na fatura de', ui.select('faturaInicial', mesesFat.map((m) => ({ v: m, t: U.mesLongo(m) })), duplicata && l.cartaoId && l.mesRef && U.mesDiff(U.mesAtual(), l.mesRef) >= 0 ? l.mesRef : U.mesAdd(U.mesAtual(), 1)), 'Depois do fechamento, a compra cai na fatura seguinte', 'f-compra') : '') +
@@ -39,6 +40,7 @@
     const ajusta = () => {
       const noCartao = /cart|fatura/i.test(forma.value), compraCartao = novo && forma.value === 'Cartão de crédito' && tipo.value === 'despesa';
       m.body.querySelector('.f-cartao').style.display = noCartao ? '' : 'none';
+      m.body.querySelectorAll('.f-receita').forEach((e) => { e.style.display = tipo.value === 'receita' ? '' : 'none'; });
       m.body.querySelectorAll('.f-compra').forEach((e) => { e.style.display = compraCartao ? '' : 'none'; });
       m.body.querySelectorAll('.f-mesref, .f-repetir').forEach((e) => { e.style.display = compraCartao ? 'none' : ''; });
       // Pagou na hora (Pix, débito, dinheiro…) com data até hoje = já pago, desconta do disponível. No cartão vai para a fatura.
@@ -64,11 +66,12 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v.data) || isNaN(new Date(v.data + 'T12:00').getTime())) { ui.erro(m.body, 'data', 'Data inválida.'); ok = false; }
     if (!/^\d{4}-\d{2}$/.test(v.mesRef)) { ui.erro(m.body, 'mesRef', 'Mês inválido.'); ok = false; }
     if (!v.categoria) { ui.erro(m.body, 'categoria', 'Escolha a categoria.'); ok = false; }
+    if (v.tipo === 'receita' && v.dataDisponivel && !/^\d{4}-\d{2}-\d{2}$/.test(v.dataDisponivel)) { ui.erro(m.body, 'dataDisponivel', 'Data inválida.'); ok = false; }
     if (!ok) return null;
     const cat = App.store.state.categorias.find((c) => c.nome === v.categoria);
     const o = Object.assign({}, base, { tipo: v.tipo, situacao: v.situacao, descricao: v.descricao.trim(), categoria: v.categoria, grupo: cat ? cat.grupo : (v.tipo === 'receita' ? 'receita' : 'variavel'),
       valor, data: v.data, mesRef: v.mesRef, formaPagamento: v.formaPagamento, cartaoId: /cart|fatura/i.test(v.formaPagamento) ? (v.cartaoId || null) : (base.cartaoId && base.origem === 'planilha' ? base.cartaoId : null),
-      observacoes: v.observacoes, situacaoPresumida: false, atualizadoEm: Date.now() });
+      observacoes: v.observacoes, situacaoPresumida: false, atualizadoEm: Date.now(), dataDisponivel: v.tipo === 'receita' && v.dataDisponivel && v.dataDisponivel !== v.data ? v.dataDisponivel : null });
     if (base.origem === 'planilha') {
       const ed = Object.assign({}, base.editado || {});
       if (U.round2(base.valor) !== o.valor) ed.valor = true;
@@ -91,6 +94,7 @@
     { texto: 'Cancelar' },
     { texto: 'Salvar', classe: 'primary', acao: async (m) => {
       const r = validar(m, l || { id: 'lan-' + U.uid(), origem: 'manual', criadoEm: Date.now() }); if (!r) return false;
+      if (!r.compraCartao && Math.abs(U.mesDiff(U.mesDeData(r.o.data), r.o.mesRef)) > 1 && !(await ui.confirmar('Confira a data', 'A data (' + U.dataBR(r.o.data) + ') está longe do mês de referência (' + U.mesLongo(r.o.mesRef) + '). O ano foi digitado certo?', 'Salvar assim mesmo'))) return false;
       let itens = [r.o];
       if (r.compraCartao) {
         // Compra no cartão: divide em parcelas e lança cada uma na fatura do mês correspondente
