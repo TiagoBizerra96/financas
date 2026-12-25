@@ -34,9 +34,24 @@
   const state = { lancamentos: [], cartoes: [], dividas: [], simulacoes: [], categorias: [], meta: {} };
   const SINCRONIZADOS = ['lancamentos', 'cartoes', 'dividas', 'simulacoes', 'categorias'];
   /** Configurações que valem para os dois usuários (vão para o arquivo de dados na nuvem). */
-  const META_COMPARTILHADA = ['gastoVariavelPrevisto', 'reservaInicial', 'aliasesCartao', 'importIgnorados', 'opcoesImportacao', 'controleGravado', 'gravarNaPlanilha', 'syncAutoAplicar','ofMapa','ofMarcarPagas','semPlanilha','recorrentes','ofRemovidosAuto'];
+  const META_COMPARTILHADA = ['gastoVariavelPrevisto', 'reservaInicial', 'aliasesCartao', 'importIgnorados', 'opcoesImportacao', 'controleGravado', 'gravarNaPlanilha', 'syncAutoAplicar','ofMapa','ofMarcarPagas','semPlanilha','recorrentes','ofRemovidosAuto','donosCartao','metasCategoria'];
   let origemAtual = null; // 'remoto' enquanto aplica dados vindos do outro aparelho
-  const carimbar = (storeName, items) => { if (origemAtual !== 'remoto' && SINCRONIZADOS.includes(storeName)) { const t = Date.now(); items.forEach((it) => { it.atualizadoEm = t; }); } };
+  const carimbar = (storeName, items) => {
+    if (origemAtual !== 'remoto' && SINCRONIZADOS.includes(storeName)) { const t = Date.now(); items.forEach((it) => { it.atualizadoEm = t; }); }
+    // Guarda o dia em que a despesa passou a "paga" (relatório de atrasos)
+    if (origemAtual !== 'remoto' && storeName === 'lancamentos' && state.lancamentos) {
+      const hoje = App.U.hojeISO();
+      items.forEach((it) => {
+        if (it.tipo !== 'despesa') return;
+        if (it.situacao !== 'pago') { if (it.pagoEm) delete it.pagoEm; return; }
+        if (it.pagoEm) return;
+        const antes = state.lancamentos.find((x) => x.id === it.id);
+        if (antes && antes.situacao === 'pago') { if (antes.pagoEm) it.pagoEm = antes.pagoEm; return; }
+        const ult = (it.pagamentos || []).map((p) => p.data).filter(Boolean).sort().pop();
+        it.pagoEm = ult && ult <= hoje ? ult : hoje;
+      });
+    }
+  };
   async function anotarExclusoes(storeName, ids) {
     if (origemAtual === 'remoto' || !SINCRONIZADOS.includes(storeName) || !ids.length) return;
     const ex = Object.assign({}, state.meta.excluidos || {}); const t = Date.now();
