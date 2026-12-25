@@ -1,10 +1,10 @@
 /* Inicialização, navegação entre as seções e atualização automática das telas quando os dados mudam. */
 (function (App) {
-  App.VERSAO = '21 (24/12/2026)';
+  App.VERSAO = '23 (25/12/2026)';
   'use strict';
   const U = App.U, ui = App.ui;
   App.views = App.views || {};
-  const TITULOS = { dashboard: 'Dashboard', mensal: 'Análise mensal', contas: 'Contas a pagar', cartoes: 'Cartões e empréstimos', faturas: 'Faturas dos cartões', agenda: 'Pagamentos por data', pendencias: 'Pendências', fixas: 'Contas fixas', dividas: 'Simulador de dívidas',
+  const TITULOS = { dashboard: 'Dashboard', mensal: 'Análise mensal', contas: 'Contas a pagar', cartoes: 'Cartões e empréstimos', faturas: 'Faturas dos cartões', agenda: 'Pagamentos por data', pendencias: 'Pendências', relatorios: 'Relatórios', fixas: 'Contas fixas', dividas: 'Simulador de dívidas',
     simulador: 'Simulador financeiro', simcartao: 'Simulador de cartão de crédito', lancamentos: 'Contas e despesas', projecao: 'Projeção anual', config: 'Configurações' };
   App.sel = { mes: null };
   let rotaAtual = null;
@@ -19,6 +19,12 @@
 
   function render() {
     const rota = (location.hash || '#dashboard').slice(1).split('?')[0];
+    if (!App.views[rota] && TITULOS[rota]) { // a tela existe no menu, mas o arquivo dela não carregou
+      document.getElementById('pageTitle').textContent = TITULOS[rota];
+      document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === rota));
+      document.getElementById('view').innerHTML = '<div class="banner bad">' + ui.icon('alert') + '<div><b>Esta tela não carregou.</b> Algum arquivo do site está desatualizado ou faltando no GitHub. Confira se trocou todos os arquivos da última versão (o rodapé do menu mostra a versão) e recarregue a página.</div></div>';
+      return;
+    }
     const nome = App.views[rota] ? rota : 'dashboard';
     if (!App.sel.mes) App.sel.mes = App.mesPadrao();
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === nome));
