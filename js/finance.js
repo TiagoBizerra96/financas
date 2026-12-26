@@ -238,9 +238,22 @@
   };
 
   /** Converte os itens de uma simulação em valores por mês. */
+  /** Parcelamento na operadora (maquininha): líquido = bruto × (1 − taxa). Parcelas iguais do bruto, 1ª um mês depois. */
+  F.calcOperadora = (it) => {
+    const n = Math.max(1, Math.round(+it.parcelas || 0)), t = (+it.taxaOp || 0) / 100, v = +it.valor;
+    if (!(v > 0) || !(it.parcelas >= 1) || !(t >= 0 && t < 1)) return null;
+    const total = U.round2(it.base === 'total' ? v : v / (1 - t)), recebe = U.round2(it.base === 'total' ? v * (1 - t) : v);
+    const parcela = U.round2(total / n), custo = U.round2(total - recebe);
+    // juros mensais equivalentes (recebe hoje, paga n parcelas a partir do mês seguinte)
+    let jurosMes = null;
+    if (custo > 0.004) { let lo = 0, hi = 5; const pv = (i) => (parcela * (1 - Math.pow(1 + i, -n))) / i; for (let k = 0; k < 80; k++) { const mid = (lo + hi) / 2; if (pv(mid) > recebe) lo = mid; else hi = mid; } jurosMes = (lo + hi) / 2; }
+    else if (custo >= -0.004) jurosMes = 0;
+    return { n, total, recebe, parcela, custo, jurosMes };
+  };
+
   F.itensSimulacao = (sim, meses) => {
     const linhas = {}; meses.forEach((m) => { linhas[m] = []; });
-    const add = (m, tipo, grupo, desc, valor) => { if (linhas[m] && valor) linhas[m].push({ tipo, grupo, descricao: desc, valor: U.round2(valor) }); };
+    const add = (m, tipo, grupo, desc, valor, extra) => { if (linhas[m] && valor) linhas[m].push(Object.assign({ tipo, grupo, descricao: desc, valor: U.round2(valor) }, extra || {})); };
     (sim.itens || []).forEach((it) => {
       const ini = it.inicio || meses[0];
       const dur = +it.meses > 0 ? +it.meses : 9999;
@@ -253,6 +266,14 @@
       if (it.tipo === 'parcelada') {
         const n = Math.max(1, +it.parcelas || 1); const p = F.pmt(+it.valor, (+it.taxa || 0) / 100, n);
         for (let i = 0; i < n; i++) add(U.mesAdd(ini, i), 'despesa', 'cartao', (nome || 'Compra parcelada') + ' (' + (i + 1) + '/' + n + ')', p);
+      }
+      if (it.tipo === 'operadora') {
+        const c = F.calcOperadora(it);
+        if (c) {
+          const ini1 = it.primeira || U.mesAdd(ini, 1);
+          if (it.somarReceita !== false) add(ini, 'receita', 'receita', (nome || 'Parcelamento na operadora') + ' (valor recebido)', c.recebe);
+          for (let i = 0; i < c.n; i++) add(U.mesAdd(ini1, i), 'despesa', 'cartao', (nome || 'Parcelamento na operadora') + ' (' + (i + 1) + '/' + c.n + ')', i < c.n - 1 ? c.parcela : U.round2(c.total - c.parcela * (c.n - 1)), { cartaoId: it.cartaoId || null });
+        }
       }
       if (it.tipo === 'emprestimo') {
         const n = Math.max(1, +it.parcelas || 1); const p = F.pmt(+it.valor, (+it.taxa || 0) / 100, n);
