@@ -13,6 +13,33 @@
   };
   let rascunho = null; // cenário em edição (não salvo)
 
+  // Garantia: se o js/finance.js do site ainda for de uma versão antiga, o simulador funciona assim mesmo.
+  if (typeof F.calcOperadora !== 'function') {
+    F.calcOperadora = (it) => {
+      const n = Math.max(1, Math.round(+it.parcelas || 0)), t = (+it.taxaOp || 0) / 100, v = +it.valor;
+      if (!(v > 0) || !(it.parcelas >= 1) || !(t >= 0 && t < 1)) return null;
+      const total = U.round2(it.base === 'recebe' ? v / (1 - t) : v), recebe = U.round2(it.base === 'recebe' ? v : v * (1 - t));
+      const parcela = U.round2(total / n), custo = U.round2(total - recebe);
+      let jurosMes = null;
+      if (custo > 0.004) { let lo = 0, hi = 5; const pv = (i) => (parcela * (1 - Math.pow(1 + i, -n))) / i; for (let k = 0; k < 80; k++) { const mid = (lo + hi) / 2; if (pv(mid) > recebe) lo = mid; else hi = mid; } jurosMes = (lo + hi) / 2; }
+      else if (custo >= -0.004) jurosMes = 0;
+      return { n, total, recebe, parcela, custo, jurosMes };
+    };
+  }
+  if (!/operadora/.test(String(F.itensSimulacao))) {
+    const original = F.itensSimulacao;
+    F.itensSimulacao = (sim, meses) => {
+      const linhas = original(Object.assign({}, sim, { itens: (sim.itens || []).filter((it) => it.tipo !== 'operadora') }), meses);
+      (sim.itens || []).filter((it) => it.tipo === 'operadora').forEach((it) => {
+        const c = F.calcOperadora(it); if (!c) return;
+        const nome = it.descricao || 'Parcelamento na operadora', ini = it.inicio || meses[0], ini1 = it.primeira || U.mesAdd(ini, 1);
+        if (it.somarReceita !== false && linhas[ini]) linhas[ini].push({ tipo: 'receita', grupo: 'receita', descricao: nome + ' (valor recebido)', valor: c.recebe });
+        for (let i = 0; i < c.n; i++) { const m = U.mesAdd(ini1, i); if (linhas[m]) linhas[m].push({ tipo: 'despesa', grupo: 'cartao', descricao: nome + ' (' + (i + 1) + '/' + c.n + ')', valor: i < c.n - 1 ? c.parcela : U.round2(c.total - c.parcela * (c.n - 1)), cartaoId: it.cartaoId || null }); }
+      });
+      return linhas;
+    };
+  }
+
   const novo = () => ({ id: 'sim-' + U.uid(), nome: 'Novo cenário', itens: [], incluirProjecao: false, criadoEm: Date.now() });
 
   function formItem(it) {
