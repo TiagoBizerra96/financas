@@ -284,13 +284,14 @@
 (function (App) {
   'use strict';
   const U = App.U, F = App.F, ui = App.ui, Ch = App.charts;
+  let cenSel = 'todos';
   let aba = 'diarios', mes = null, ano = null, pessoa = 'todos', lojasPeriodo = 'mes', diarioModo = 'compras', dividaOrdem = 'fim';
 
   const ABAS = [
     ['diarios', 'Gastos diários'], ['categorias', 'Por categoria'], ['lojas', 'Onde mais gasta'], ['pessoa', 'Por pessoa'],
     ['mensal', '12 meses'], ['ritmo', 'Ritmo do mês'], ['anomalias', 'Fora do padrão'], ['futuro', 'Cartões: futuro'],
     ['parcelas', 'Parcelamentos'], ['dividas', 'Quitação das dívidas'], ['fixas', 'Fixas e assinaturas'],
-    ['fechamento', 'Fechamento do mês'], ['anual', 'Resumo do ano'], ['metas', 'Metas'], ['atrasos', 'Atrasos'],
+    ['fechamento', 'Fechamento do mês'], ['anual', 'Resumo do ano'], ['metas', 'Metas'], ['atrasos', 'Atrasos'], ['cenarios', 'Cenários (simulador)'],
   ];
   const USA_PESSOA = ['diarios', 'categorias', 'lojas', 'ritmo', 'anomalias', 'futuro', 'parcelas', 'metas', 'anual'];
   const USA_MES = ['diarios', 'categorias', 'lojas', 'pessoa', 'mensal', 'ritmo', 'anomalias', 'fixas', 'fechamento', 'metas'];
@@ -760,6 +761,43 @@
         hint('Se uma conta atrasa sempre, vale pedir para mudar o vencimento para logo depois do dia em que o salário cai. A partir desta versão o sistema guarda o dia em que você marca cada conta como paga — o histórico vai ficando mais completo com o tempo.'));
     return { html, depois: () => Ch.render('chAtr', { type: 'bar', data: { labels: meses.map(U.mesLabel), datasets: [{ label: 'Pagas em dia', data: porMes.map((x) => x.ok), backgroundColor: Ch.cor.good(), stack: 's' }, { label: 'Pagas com atraso', data: porMes.map((x) => x.atr), backgroundColor: Ch.cor.warn(), stack: 's' }, { label: 'Ainda em aberto', data: porMes.map((x) => x.aberto), backgroundColor: Ch.cor.bad(), stack: 's' }] },
       options: { scales: { x: { stacked: true }, y: { stacked: true, ticks: { callback: (v) => v } } }, plugins: { tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + c.parsed.y } } } } }) };
+  };
+
+  // 16. Previsão dos cenários do Simulador financeiro (sem efetivar nada)
+  R.cenarios = () => {
+    const sims = st().simulacoes.filter((s) => (s.itens || []).length);
+    if (!sims.length) return { html: painel('Previsão dos cenários', '<p class="muted">Nenhum cenário criado ainda. Monte um em <a href="#simulador">Simulador financeiro</a> — ele aparece aqui automaticamente.</p>') };
+    if (cenSel !== 'todos' && !sims.some((s) => s.id === cenSel)) cenSel = 'todos';
+    const pend = sims.filter((s) => !s.efetivadoEm);
+    const escolhidos = cenSel === 'todos' ? pend : sims.filter((s) => s.id === cenSel);
+    const base = F.projecao({ meses: 12 });
+    const com = F.projecao({ meses: 12, simulacoes: escolhidos });
+    const acB = U.sum(base, (x) => x.saldo), acC = U.sum(com, (x) => x.saldo);
+    const defB = base.filter((x) => x.saldo < 0).length, defC = com.filter((x) => x.saldo < 0).length;
+    let ab = 0, ac = 0; const acumB = base.map((x) => (ab = U.round2(ab + x.saldo))), acumC = com.map((x) => (ac = U.round2(ac + x.saldo)));
+    const resumo = sims.map((s) => { const p = F.projecao({ meses: 12, simulacoes: [s] }); const a = U.sum(p, (x) => x.saldo); return { s, dif: U.round2(a - acB), def: p.filter((x) => x.saldo < 0).length, pior: p.reduce((m, x) => (x.saldo < m.saldo ? x : m), p[0]) }; });
+    const opcoes = [{ v: 'todos', t: 'Todos os não efetivados juntos (' + pend.length + ')' }].concat(sims.map((s) => ({ v: s.id, t: s.nome + (s.efetivadoEm ? ' (efetivado)' : '') })));
+    const html = '<section class="panel no-print" style="padding:10px 16px"><label class="field" style="margin:0;max-width:420px"><span>Cenário</span>' + ui.select('relCen', opcoes, cenSel) + '</label>' +
+      hint('Só uma previsão: nada disto entra nas outras telas até você clicar em <b>Efetivar</b> no Simulador financeiro.' + (escolhidos.some((s) => s.efetivadoEm) ? ' <b>Atenção:</b> este cenário já foi efetivado, então os lançamentos dele já estão no sistema e aqui aparecem somados de novo.' : '')) + '</section>' +
+      '<section class="kpis">' +
+      ui.kpi({ rotulo: 'Sobra em 12 meses — sem cenário', valor: brl(acB), icone: 'calendar', nivel: acB < 0 ? 'bad' : 'good', sub: defB + ' mês(es) com déficit' }) +
+      ui.kpi({ rotulo: 'Sobra em 12 meses — com cenário', valor: brl(acC), icone: 'trend', nivel: acC < 0 ? 'bad' : 'good', sub: defC + ' mês(es) com déficit' }) +
+      ui.kpi({ rotulo: 'Diferença', valor: (acC - acB >= 0 ? '+' : '') + brl(acC - acB), icone: acC >= acB ? 'up' : 'down', nivel: acC >= acB ? 'good' : 'bad', sub: 'efeito do cenário em 12 meses' }) +
+      (() => { const pm = com.reduce((m, x) => (x.saldo < m.saldo ? x : m), com[0]); return ui.kpi({ rotulo: 'Mês mais apertado (com cenário)', valor: brl(pm.saldo), icone: 'alert', nivel: pm.saldo < 0 ? 'bad' : '', sub: U.mesLongo(pm.mes) }); })() + '</section>' +
+      painel('Sobra mês a mês: com e sem o cenário', canvas('chCen', 'tall')) +
+      painel('Mês a mês', tabela([{ t: 'Mês' }, { t: 'Receitas', num: true }, { t: 'Despesas', num: true }, { t: 'Sobra com', num: true }, { t: 'Sobra sem', num: true }, { t: 'Diferença', num: true }, { t: 'Acumulado com', num: true }],
+        com.map((x, i) => tr([U.mesLabel(x.mes) + (x.estimado ? ' <span class="pill">estimado</span>' : ''), n$(x.receitas), n$(x.despesas), n$(x.saldo, x.saldo < 0 ? 'neg' : 'pos'), n$(base[i].saldo), n$(x.saldo - base[i].saldo, x.saldo - base[i].saldo < 0 ? 'neg' : x.saldo - base[i].saldo > 0 ? 'pos' : ''), n$(acumC[i], acumC[i] < 0 ? 'neg' : '')])))) +
+      painel('Comparando os cenários', tabela([{ t: 'Cenário' }, { t: 'Itens', num: true }, { t: 'Efeito em 12 meses', num: true }, { t: 'Meses com déficit', num: true }, { t: 'Mês mais apertado' }, { t: 'Situação' }],
+        resumo.map((r) => tr([U.esc(r.s.nome), { v: r.s.itens.length, num: true }, n$(r.dif, r.dif < 0 ? 'neg' : 'pos'), { v: r.def, num: true }, U.mesLabel(r.pior.mes) + ' (' + brl(r.pior.saldo) + ')', r.s.efetivadoEm ? '<span class="pill good">efetivado</span>' : '<span class="pill">só simulação</span>'])))) +
+      hint('Os meses sem lançamentos repetem receitas e despesas fixas do último mês com dados (marcados como "estimado"), igual à Projeção anual.');
+    return { html, depois: (view) => {
+      view.querySelector('[name=relCen]').addEventListener('change', (e) => { cenSel = e.target.value; App.render(); });
+      Ch.render('chCen', { type: 'bar', data: { labels: com.map((x) => U.mesLabel(x.mes)), datasets: [
+        { label: 'Sobra sem o cenário', data: base.map((x) => x.saldo), backgroundColor: Ch.alpha(Ch.cor.muted(), 0.35) },
+        { label: 'Sobra com o cenário', data: com.map((x) => x.saldo), backgroundColor: com.map((x) => (x.saldo < 0 ? Ch.cor.bad() : Ch.cor.good())) },
+        { type: 'line', label: 'Acumulado com', data: acumC, borderColor: Ch.cor.accent(), pointRadius: 2, tension: 0.3 },
+        { type: 'line', label: 'Acumulado sem', data: acumB, borderColor: Ch.cor.muted(), borderDash: [5, 4], pointRadius: 0, tension: 0.3 }] } });
+    } };
   };
 
   /* ===================== tela ===================== */
