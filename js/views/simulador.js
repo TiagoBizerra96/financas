@@ -11,7 +11,14 @@
     operadora: { t: 'Parcelamento na operadora (taxa da maquininha)', d: 'Passa no cartão de crédito pela maquininha/app: recebe o valor já com a taxa descontada e as parcelas caem na fatura' },
     extraordinario: { t: 'Gasto extraordinário', d: 'Uma vez só, no mês escolhido' },
   };
-  let rascunho = null; // cenário em edição (não salvo)
+  let rascunho = null; // cenário aberto (salvo automaticamente a cada mudança)
+  /** Salva o cenário aberto (só no simulador: não entra em nenhuma outra tela até ser efetivado). */
+  async function guardar() {
+    if (!rascunho) return;
+    rascunho.incluirProjecao = false; rascunho.atualizadoEm = Date.now();
+    await App.store.put('simulacoes', U.clone(rascunho));
+    App.render();
+  }
 
   // Garantia: se o js/finance.js do site ainda for de uma versão antiga, o simulador funciona assim mesmo.
   if (typeof F.calcOperadora !== 'function') {
@@ -108,7 +115,7 @@
       if (!ok) return false;
       o.valor = U.round2(o.valor);
       if (idx != null) sim.itens[idx] = o; else sim.itens.push(o);
-      App.render();
+      guardar();
     } }] });
   }
 
@@ -133,11 +140,12 @@
         data: U.dataNoMes(m, 10), diaVenc: null, formaPagamento: x.grupo === 'cartao' ? 'Cartão de crédito' : '', cartaoId: x.cartaoId || null, situacao: 'pendente', observacoes: 'Criado pelo cenário "' + sim.nome + '"', criadoEm: Date.now(), atualizadoEm: Date.now() });
     }));
     if (!novos.length) { ui.toast('Este cenário não gera lançamentos nos próximos 12 meses.'); return; }
+    if (sim.efetivadoEm && !(await ui.confirmar('Cenário já efetivado', 'Este cenário já foi efetivado em ' + new Date(sim.efetivadoEm).toLocaleDateString('pt-BR') + '. Efetivar de novo cria os lançamentos <b>outra vez</b> (duplicados). Continuar?', 'Efetivar de novo', true))) return;
     if (!(await ui.confirmar('Efetivar cenário', 'Isto cria <b>' + novos.length + ' lançamentos</b> em "Contas e despesas" para os próximos 12 meses (' + U.mesLabel(meses[0]) + ' a ' + U.mesLabel(meses[11]) +
       '). Itens sem fim são lançados só até ' + U.mesLabel(meses[11]) + '. Você pode editar ou excluir depois.', 'Criar lançamentos'))) return;
     await App.store.putMany('lancamentos', novos);
-    if (sim.incluirProjecao) await App.store.put('simulacoes', Object.assign({}, sim, { incluirProjecao: false, efetivadoEm: Date.now() }));
-    else if (App.store.state.simulacoes.some((s) => s.id === sim.id)) await App.store.put('simulacoes', Object.assign({}, sim, { efetivadoEm: Date.now() }));
+    sim.efetivadoEm = Date.now(); sim.incluirProjecao = false;
+    await App.store.put('simulacoes', U.clone(sim));
     ui.toast(novos.length + ' lançamentos criados.', 'good');
   }
 
@@ -145,9 +153,12 @@
     render(view, acoes) {
       const st = App.store.state;
       if (!st.lancamentos.length) { view.innerHTML = ui.semDados(); return; }
-      if (!rascunho) rascunho = st.simulacoes[0] ? U.clone(st.simulacoes[0]) : novo();
+      // Cenários antigos marcados "na Projeção anual": agora só valem dentro do simulador
+      const marcados = st.simulacoes.filter((s) => s.incluirProjecao);
+      if (marcados.length) { App.store.putMany('simulacoes', marcados.map((s) => Object.assign({}, s, { incluirProjecao: false }))); }
+      if (!rascunho) { const ult = st.simulacoes.slice().sort((a, b) => (b.atualizadoEm || b.criadoEm || 0) - (a.atualizadoEm || a.criadoEm || 0))[0]; rascunho = ult ? U.clone(ult) : novo(); }
+      else { const s0 = st.simulacoes.find((s) => s.id === rascunho.id); if (s0 && (s0.atualizadoEm || 0) > (rascunho.atualizadoEm || 0)) rascunho = U.clone(s0); } // mudou em outro aparelho
       const salvo = st.simulacoes.find((s) => s.id === rascunho.id);
-      const alterado = !salvo || JSON.stringify(salvo) !== JSON.stringify(rascunho);
       acoes.innerHTML = '<button class="btn" id="novoCen">' + ui.icon('plus') + 'Novo cenário</button>';
       acoes.querySelector('#novoCen').addEventListener('click', () => { rascunho = novo(); App.render(); });
 
@@ -160,16 +171,16 @@
       });
       const m0 = sim[0], b0 = base[0];
       view.innerHTML =
-        '<div class="banner info">' + ui.icon('info') + '<div><b>As simulações não mudam seus dados</b>Monte um cenário e veja o efeito nos próximos 12 meses. Os lançamentos só são criados se você clicar em "Efetivar".</div></div>' +
+        '<div class="banner info">' + ui.icon('info') + '<div><b>Os cenários ficam guardados só aqui</b>Tudo o que você monta é salvo sozinho (continua aqui ao atualizar a página e aparece para vocês dois), mas não muda nenhuma outra tela. Só quando você clica em <b>Efetivar</b> os lançamentos são criados e o cenário passa a valer no sistema todo. Veja todos em Relatórios → Cenários.</div></div>' +
         '<div class="split"><div class="side-list">' + st.simulacoes.map((s) => '<button data-sim="' + s.id + '" class="' + (s.id === rascunho.id ? 'on' : '') + '"><span class="t">' + U.esc(s.nome) + '</span><span class="s">' + s.itens.length + ' item(ns)' +
-          (s.incluirProjecao ? ' · na projeção' : '') + (s.efetivadoEm ? ' · efetivado' : '') + '</span></button>').join('') + (!salvo ? '<button class="on"><span class="t">' + U.esc(rascunho.nome) + '</span><span class="s">não salvo</span></button>' : '') + '</div>' +
+          (s.efetivadoEm ? ' · <b class="pos">efetivado</b>' : ' · só simulação') + '</span></button>').join('') + (!salvo ? '<button class="on"><span class="t">' + U.esc(rascunho.nome) + '</span><span class="s">vazio — adicione um item</span></button>' : '') + '</div>' +
         '<div style="display:flex;flex-direction:column;gap:16px;min-width:0">' +
         '<section class="panel"><div class="panel-head"><input id="simNome" class="inp" value="' + U.esc(rascunho.nome) + '" aria-label="Nome do cenário" style="font-weight:700;font-size:15px;min-width:220px">' +
         '<div class="actions" style="flex-wrap:wrap"><button class="btn" id="addItem">' + ui.icon('plus') + 'Adicionar</button>' +
-        '<button class="btn primary" id="salvar"' + (alterado ? '' : ' disabled') + '>Salvar cenário</button>' +
+        '<span class="muted small" style="align-self:center">' + (salvo ? ui.icon('check') + ' salvo automaticamente' : 'salva ao adicionar o 1º item') + '</span>' +
         '<button class="btn" id="efetivar"' + (rascunho.itens.length ? '' : ' disabled') + '>' + ui.icon('check') + 'Efetivar</button>' +
         (salvo ? '<button class="btn danger" id="excluir">' + ui.icon('trash') + '</button>' : '') + '</div></div>' +
-        '<label class="check" style="margin-bottom:10px"><input type="checkbox" id="naProj"' + (rascunho.incluirProjecao ? ' checked' : '') + '> Mostrar este cenário na Projeção anual</label>' +
+        (rascunho.efetivadoEm ? '<div class="banner good" style="margin-bottom:10px">' + ui.icon('check') + '<div>Efetivado em ' + new Date(rascunho.efetivadoEm).toLocaleDateString('pt-BR') + ' — os lançamentos já estão no sistema. Os números abaixo somam o cenário de novo, só como comparação.</div></div>' : '') +
         (rascunho.itens.length ? '<div class="list">' + rascunho.itens.map((it, i) => '<div class="list-item"><span class="stripe ' + (['renda'].includes(it.tipo) || (it.tipo === 'salario' && it.valor > 0) ? 'good' : 'bad') + '"></span><div><div class="t">' +
           U.esc(it.descricao || TIPOS[it.tipo].t) + ' <span class="pill">' + TIPOS[it.tipo].t + '</span></div><div class="s">' + descItem(it) + '</div></div><div class="actions"><button class="btn sm" data-ed="' + i + '">' + ui.icon('edit') + '</button><button class="btn sm danger" data-rm="' + i + '">' + ui.icon('trash') + '</button></div></div>').join('') + '</div>'
           : '<p class="muted">Adicione uma nova renda, despesa, compra parcelada, empréstimo, mudança de salário ou gasto extraordinário.</p>') +
@@ -188,14 +199,11 @@
         '</tbody></table></div></section></div></div>';
 
       view.querySelectorAll('[data-sim]').forEach((b) => b.addEventListener('click', async () => {
-        if (alterado && rascunho.itens.length && !(await ui.confirmar('Descartar alterações', 'O cenário atual tem alterações não salvas. Descartar?', 'Descartar', true))) return;
         rascunho = U.clone(st.simulacoes.find((s) => s.id === b.dataset.sim)); App.render(); }));
-      view.querySelector('#simNome').addEventListener('change', (e) => { rascunho.nome = e.target.value.trim() || 'Cenário'; App.render(); });
-      view.querySelector('#naProj').addEventListener('change', (e) => { rascunho.incluirProjecao = e.target.checked; App.render(); });
+      view.querySelector('#simNome').addEventListener('change', (e) => { rascunho.nome = e.target.value.trim() || 'Cenário'; if (salvo || rascunho.itens.length) guardar(); else App.render(); });
       view.querySelector('#addItem').addEventListener('click', () => editarItem(rascunho, null));
       view.querySelectorAll('[data-ed]').forEach((b) => b.addEventListener('click', () => editarItem(rascunho, +b.dataset.ed)));
-      view.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { rascunho.itens.splice(+b.dataset.rm, 1); App.render(); }));
-      view.querySelector('#salvar').addEventListener('click', async () => { rascunho.atualizadoEm = Date.now(); await App.store.put('simulacoes', U.clone(rascunho)); ui.toast('Cenário salvo.', 'good'); });
+      view.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { rascunho.itens.splice(+b.dataset.rm, 1); guardar(); }));
       view.querySelector('#efetivar').addEventListener('click', () => efetivar(rascunho));
       const ex = view.querySelector('#excluir');
       if (ex) ex.addEventListener('click', async () => { if (await ui.confirmar('Excluir cenário', 'Excluir o cenário "' + U.esc(rascunho.nome) + '"? Lançamentos já efetivados continuam.', 'Excluir', true)) { const id = rascunho.id; rascunho = null; await App.store.remove('simulacoes', id); } });
