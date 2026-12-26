@@ -8,6 +8,7 @@
     despesa: { t: 'Despesa adicional', d: 'Valor que sai todo mês' },
     parcelada: { t: 'Compra parcelada', d: 'Valor total dividido em parcelas' },
     emprestimo: { t: 'Novo empréstimo', d: 'Entra o valor no mês e saem as parcelas nos meses seguintes' },
+    operadora: { t: 'Parcelamento na operadora (taxa da maquininha)', d: 'Passa no cartão de crédito pela maquininha/app: recebe o valor já com a taxa descontada e as parcelas caem na fatura' },
     extraordinario: { t: 'Gasto extraordinário', d: 'Uma vez só, no mês escolhido' },
   };
   let rascunho = null; // cenário em edição (não salvo)
@@ -16,33 +17,66 @@
 
   function formItem(it) {
     it = it || { tipo: 'despesa', inicio: U.mesAtual() };
+    if (it.tipo === 'operadora' && it.base === 'recebe') { const c = F.calcOperadora(it); if (c) it = Object.assign({}, it, { base: 'total', valor: c.total }); } // itens antigos
     return '<div class="form-grid">' +
       ui.field('Tipo', ui.select('tipo', Object.keys(TIPOS).map((k) => ({ v: k, t: TIPOS[k].t })), it.tipo), '', 'full') +
       ui.field('Descrição', ui.input('descricao', it.descricao, 'placeholder="ex.: Plano de saúde"'), '', 'full') +
       ui.field('Valor (R$)', ui.input('valor', it.valor != null ? U.num2(it.valor) : '', 'inputmode="decimal"'), '<span id="dicaValor"></span>') +
       ui.field('Começa em', ui.input('inicio', it.inicio || U.mesAtual(), 'type="month"')) +
       ui.field('Duração (meses)', ui.input('meses', it.meses, 'type="number" min="0" placeholder="vazio = sem fim"'), 'Para renda, salário e despesa', 'f-meses') +
-      ui.field('Parcelas', ui.input('parcelas', it.parcelas, 'type="number" min="1"'), '', 'f-parc') +
-      ui.field('Juros (% ao mês)', ui.input('taxa', it.taxa != null ? String(it.taxa).replace('.', ',') : '', 'inputmode="decimal" placeholder="0"'), '0 = sem juros', 'f-parc') +
+      '<input type="hidden" name="base" value="total">' +
+      ui.field('Parcelas', ui.input('parcelas', it.parcelas, 'type="number" min="1"'), '<span id="dicaParc"></span>', 'f-parc') +
+      ui.field('Juros (% ao mês)', ui.input('taxa', it.taxa != null ? String(it.taxa).replace('.', ',') : '', 'inputmode="decimal" placeholder="0"'), '0 = sem juros', 'f-juros') +
+      ui.field('Taxa da operadora (%)', ui.input('taxaOp', it.taxaOp != null ? String(it.taxaOp).replace('.', ',') : '', 'inputmode="decimal" placeholder="ex.: 11,06"'), 'Descontada do total na hora', 'f-op') +
+      ui.field('Valor que você recebe', ui.input('recebido', (() => { const c = it.tipo === 'operadora' && F.calcOperadora(it); return c ? U.num2(c.recebe) : ''; })(), 'inputmode="decimal"'), 'Preencha este ou a taxa; um calcula o outro', 'f-op') +
+      '<label class="check full f-op" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="somarReceita"' + (it.somarReceita === false ? '' : ' checked') + '> Somar o valor recebido como receita no mês em que entra</label>' +
+      ui.field('1ª parcela na fatura de', ui.input('primeira', it.primeira || U.mesAdd(it.inicio || U.mesAtual(), 1), 'type="month"'), 'Normalmente o mês seguinte', 'f-op') +
+      ui.field('Cartão usado', ui.select('cartaoId', [{ v: '', t: '— escolha (opcional) —' }].concat(App.store.state.cartoes.filter((c) => !c.encerrado && c.tipo !== 'emprestimo').map((c) => ({ v: c.id, t: c.nome }))), it.cartaoId || ''), 'Ao efetivar, as parcelas entram na fatura dele', 'f-op') +
+      '<div class="full f-op" id="prevOp" style="background:var(--accent-soft);border-radius:10px;padding:10px 12px;font-size:13.5px"></div>' +
       ui.field('Tipo da despesa', ui.select('grupo', [{ v: 'fixa', t: 'Despesa fixa' }, { v: 'variavel', t: 'Despesa variável' }], it.grupo || 'fixa'), '', 'f-grupo') + '</div>';
   }
   function editarItem(sim, idx) {
     const it = idx != null ? sim.itens[idx] : null;
     ui.modal({ titulo: it ? 'Editar item' : 'Adicionar ao cenário', corpo: formItem(it), aoAbrir: (m) => {
+      const q = (n) => m.body.querySelector('[name=' + n + ']');
       const ajusta = () => { const t = m.body.querySelector('[name=tipo]').value;
         m.body.querySelectorAll('.f-meses').forEach((e) => { e.style.display = ['renda', 'salario', 'despesa'].includes(t) ? '' : 'none'; });
-        m.body.querySelectorAll('.f-parc').forEach((e) => { e.style.display = ['parcelada', 'emprestimo'].includes(t) ? '' : 'none'; });
+        m.body.querySelectorAll('.f-parc').forEach((e) => { e.style.display = ['parcelada', 'emprestimo', 'operadora'].includes(t) ? '' : 'none'; });
+        m.body.querySelectorAll('.f-juros').forEach((e) => { e.style.display = ['parcelada', 'emprestimo'].includes(t) ? '' : 'none'; });
+        m.body.querySelectorAll('.f-op').forEach((e) => { e.style.display = t === 'operadora' ? '' : 'none'; }); m.body.querySelector('#dicaParc').textContent = '';
+        const lbl = (n, txt) => { const e = m.body.querySelector('[name=' + n + ']'); const s = e && e.closest('.field') && e.closest('.field').querySelector('span'); if (s) s.textContent = txt; };
+        lbl('valor', t === 'operadora' ? 'Valor total a pagar' : 'Valor (R$)'); lbl('inicio', t === 'operadora' ? 'Dinheiro entra em' : 'Começa em');
+        if (t === 'operadora') { const v = ui.lerForm(m.body); const c = F.calcOperadora({ valor: U.parseValor(v.valor), base: v.base, taxaOp: U.parseValor(v.taxaOp || '0'), parcelas: +v.parcelas });
+          m.body.querySelector('#dicaParc').textContent = c ? 'Parcela: ' + U.brl(c.parcela) : '';
+          m.body.querySelector('#prevOp').innerHTML = c ? 'Paga <b>' + U.brl(c.total) + '</b> no cartão em <b>' + c.n + '× de ' + U.brl(c.parcela) + '</b> · recebe <b>' + U.brl(c.recebe) + '</b> · a taxa custa <b>' + U.brl(c.custo) + '</b>' +
+            (c.jurosMes != null ? ' · equivale a <b>' + U.num2(c.jurosMes * 100) + '% ao mês</b> (' + U.num2((Math.pow(1 + c.jurosMes, 12) - 1) * 100) + '% ao ano) — compare com os juros do empréstimo' : '') : 'Preencha valor, taxa e parcelas para ver a simulação.'; }
         m.body.querySelectorAll('.f-grupo').forEach((e) => { e.style.display = t === 'despesa' ? '' : 'none'; });
         m.body.querySelector('#dicaValor').textContent = TIPOS[t].d; };
-      m.body.querySelector('[name=tipo]').addEventListener('change', ajusta); ajusta();
+      m.body.querySelector('[name=tipo]').addEventListener('change', ajusta);
+      // taxa ⇄ valor recebido: um calcula o outro (recebido = total × (1 − taxa))
+      const daTaxa = () => { const tot = U.parseValor(q('valor').value), tx = U.parseValor(q('taxaOp').value || ''); if (tot > 0 && tx >= 0 && tx < 100) q('recebido').value = U.num2(U.round2(tot * (1 - tx / 100))); };
+      const doRecebido = () => { const tot = U.parseValor(q('valor').value), r = U.parseValor(q('recebido').value || ''); if (tot > 0 && r > 0 && r <= tot) q('taxaOp').value = String(Math.round((1 - r / tot) * 10000) / 100).replace('.', ','); };
+      q('taxaOp').addEventListener('input', daTaxa); q('recebido').addEventListener('input', doRecebido);
+      q('valor').addEventListener('input', () => { if (q('taxaOp').value) daTaxa(); else doRecebido(); });
+      ['valor', 'taxaOp', 'recebido', 'parcelas'].forEach((n) => { const e = q(n); if (e) { e.addEventListener('input', ajusta); e.addEventListener('change', ajusta); } });
+      m.body.querySelector('[name=inicio]').addEventListener('change', (e) => { const pr = m.body.querySelector('[name=primeira]'); if (e.target.value && (!pr.value || U.mesDiff(e.target.value, pr.value) < 0)) pr.value = U.mesAdd(e.target.value, 1); });
+      ajusta();
     }, botoes: [{ texto: 'Cancelar' }, { texto: it ? 'Salvar' : 'Adicionar', classe: 'primary', acao: (m) => {
       const v = ui.lerForm(m.body); ui.limparErros(m.body);
       const o = { tipo: v.tipo, descricao: v.descricao.trim(), valor: U.parseValor(v.valor), inicio: v.inicio, meses: v.meses ? +v.meses : null,
         parcelas: v.parcelas ? +v.parcelas : null, taxa: v.taxa ? U.parseValor(v.taxa) : 0, grupo: v.grupo };
+      if (o.tipo === 'operadora') {
+        const tot = o.valor, rec = U.parseValor(v.recebido || '');
+        let tx = v.taxaOp ? U.parseValor(v.taxaOp) : NaN;
+        if (isNaN(tx) && rec > 0 && tot > 0) tx = Math.round((1 - rec / tot) * 10000) / 100; // só preencheu o recebido
+        Object.assign(o, { taxa: 0, base: 'total', taxaOp: tx, primeira: v.primeira || U.mesAdd(v.inicio, 1), cartaoId: v.cartaoId || '', somarReceita: !!v.somarReceita });
+        if (rec > tot) { ui.erro(m.body, 'recebido', 'Não pode ser maior que o total.'); ok = false; }
+      }
       let ok = true;
       if (isNaN(o.valor) || o.valor === 0 || (o.tipo !== 'salario' && o.valor < 0)) { ui.erro(m.body, 'valor', o.tipo === 'salario' ? 'Informe a diferença (pode ser negativa).' : 'Informe um valor maior que zero.'); ok = false; }
       if (!o.inicio) { ui.erro(m.body, 'inicio', 'Informe o mês.'); ok = false; }
-      if (['parcelada', 'emprestimo'].includes(o.tipo) && !(o.parcelas >= 1)) { ui.erro(m.body, 'parcelas', 'Informe as parcelas.'); ok = false; }
+      if (o.tipo === 'operadora' && (isNaN(o.taxaOp) || o.taxaOp < 0 || o.taxaOp >= 100)) { ui.erro(m.body, 'taxaOp', 'Informe a taxa (entre 0 e 99%).'); ok = false; }
+      if (['parcelada', 'emprestimo', 'operadora'].includes(o.tipo) && !(o.parcelas >= 1)) { ui.erro(m.body, 'parcelas', 'Informe as parcelas.'); ok = false; }
       if (isNaN(o.taxa) || o.taxa < 0) { ui.erro(m.body, 'taxa', 'Taxa inválida.'); ok = false; }
       if (!ok) return false;
       o.valor = U.round2(o.valor);
@@ -55,6 +89,9 @@
     const per = it.meses ? ' por ' + it.meses + ' meses' : '';
     if (it.tipo === 'parcelada') return U.brl(it.valor) + ' em ' + it.parcelas + '× de ' + U.brl(F.pmt(it.valor, (it.taxa || 0) / 100, it.parcelas)) + (it.taxa ? ' (' + U.num2(it.taxa) + '% a.m.)' : ' sem juros') + ' a partir de ' + U.mesLabel(it.inicio);
     if (it.tipo === 'emprestimo') return 'recebe ' + U.brl(it.valor) + ' em ' + U.mesLabel(it.inicio) + ' e paga ' + it.parcelas + '× de ' + U.brl(F.pmt(it.valor, (it.taxa || 0) / 100, it.parcelas));
+    if (it.tipo === 'operadora') { const c = F.calcOperadora(it); const cd = App.store.state.cartoes.find((x) => x.id === it.cartaoId);
+      return c ? 'recebe ' + U.brl(c.recebe) + ' em ' + U.mesLabel(it.inicio) + (it.somarReceita === false ? ' (não soma como receita)' : '') + ' · paga ' + U.brl(c.total) + ' em ' + c.n + '× de ' + U.brl(c.parcela) + (cd ? ' no ' + U.esc(cd.nome) : '') + ' a partir da fatura de ' + U.mesLabel(it.primeira || U.mesAdd(it.inicio, 1)) +
+        ' · taxa ' + U.num2(it.taxaOp) + '% = ' + U.brl(c.custo) + (c.jurosMes != null ? ' (≈ ' + U.num2(c.jurosMes * 100) + '% a.m.)' : '') : ''; }
     if (it.tipo === 'extraordinario') return U.brl(it.valor) + ' em ' + U.mesLabel(it.inicio);
     return (it.valor >= 0 ? '+' : '−') + ' ' + U.brl(Math.abs(it.valor)) + '/mês a partir de ' + U.mesLabel(it.inicio) + per;
   }
@@ -64,9 +101,9 @@
     const linhas = F.itensSimulacao(sim, meses);
     const novos = [];
     meses.forEach((m) => (linhas[m] || []).forEach((x) => {
-      const cat = x.tipo === 'receita' ? (/empr/i.test(x.descricao) ? 'Empréstimo recebido' : 'Outras receitas') : ({ fixa: 'Outras despesas fixas', variavel: 'Outras despesas', cartao: 'Cartão de crédito', emprestimo: 'Empréstimos e acordos' }[x.grupo]);
+      const cat = x.tipo === 'receita' ? (/empr|operadora/i.test(x.descricao) ? 'Empréstimo recebido' : 'Outras receitas') : ({ fixa: 'Outras despesas fixas', variavel: 'Outras despesas', cartao: 'Cartão de crédito', emprestimo: 'Empréstimos e acordos' }[x.grupo]);
       novos.push({ id: 'lan-' + U.uid(), origem: 'simulacao', simulacaoId: sim.id, descricao: x.descricao, tipo: x.tipo, categoria: cat, grupo: x.grupo, valor: x.valor, mesRef: m,
-        data: U.dataNoMes(m, 10), diaVenc: null, formaPagamento: x.grupo === 'cartao' ? 'Cartão de crédito' : '', cartaoId: null, situacao: 'pendente', observacoes: 'Criado pelo cenário "' + sim.nome + '"', criadoEm: Date.now(), atualizadoEm: Date.now() });
+        data: U.dataNoMes(m, 10), diaVenc: null, formaPagamento: x.grupo === 'cartao' ? 'Cartão de crédito' : '', cartaoId: x.cartaoId || null, situacao: 'pendente', observacoes: 'Criado pelo cenário "' + sim.nome + '"', criadoEm: Date.now(), atualizadoEm: Date.now() });
     }));
     if (!novos.length) { ui.toast('Este cenário não gera lançamentos nos próximos 12 meses.'); return; }
     if (!(await ui.confirmar('Efetivar cenário', 'Isto cria <b>' + novos.length + ' lançamentos</b> em "Contas e despesas" para os próximos 12 meses (' + U.mesLabel(meses[0]) + ' a ' + U.mesLabel(meses[11]) +
