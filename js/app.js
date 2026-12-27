@@ -1,6 +1,6 @@
 /* Inicialização, navegação entre as seções e atualização automática das telas quando os dados mudam. */
 (function (App) {
-  App.VERSAO = '27 (26/12/2026)';
+  App.VERSAO = '28 (27/12/2026)';
   'use strict';
   const U = App.U, ui = App.ui;
   App.views = App.views || {};
@@ -146,7 +146,8 @@
       return;
     }
     // Qualquer gravação redesenha a tela atual (debounce para lotes).
-    App.store.onChange(U.debounce(() => { if (!document.querySelector('.modal-back')) render(); else App._pendente = true; }, 60));
+    const redesenhar = U.debounce(() => { if (!document.querySelector('.modal-back')) render(); else App._pendente = true; }, 60);
+    App.store.onChange((what) => { if (what !== 'log') redesenhar(); });
     new MutationObserver(() => { if (App._pendente && !document.querySelector('.modal-back')) { App._pendente = false; render(); } })
       .observe(document.getElementById('modalRoot'), { childList: true });
     window.addEventListener('hashchange', render);
