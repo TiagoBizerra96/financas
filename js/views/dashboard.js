@@ -43,7 +43,8 @@
         ui.kpi({ rotulo: 'Disponível agora', valor: U.brl(cx.disponivel), icone: 'cash', nivel: cx.disponivel < 0 ? 'bad' : 'good',
           sub: 'recebido ' + U.brl0(cx.recebido) + ' − pago ' + U.brl0(cx.pago) + '<br>falta pagar ' + U.brl0(cx.aPagar) + (cx.aReceber ? ' · a receber ' + U.brl0(cx.aReceber) : ''),
           titulo: 'Dinheiro que já entrou no mês menos as contas já pagas. Diminui quando você marca uma conta como paga ou lança uma compra no Pix, débito ou dinheiro.' }) +
-        ui.kpi({ rotulo: 'Saldo previsto do mês', valor: U.brl(r.saldo), icone: 'wallet', nivel: r.saldo < 0 ? 'bad' : r.saldo === 0 ? 'warn' : 'good', sub: 'todas as receitas − todas as contas do mês' + (r.reserva ? ' − reserva' : '') }) +
+        ui.kpi({ rotulo: 'Saldo previsto do mês', valor: U.brl(r.saldo), icone: 'wallet', nivel: r.saldo < 0 ? 'bad' : r.saldo === 0 ? 'warn' : 'good', sub: 'todas as receitas − todas as contas do mês' + (r.reserva ? ' − reserva' : '') +
+          (App.variacaoSaldoHoje ? (() => { const v = App.variacaoSaldoHoje(mes); return '<br>' + (Math.abs(v) > 0.004 ? 'desde ontem: <b class="' + (v < 0 ? 'neg' : 'pos') + '">' + (v > 0 ? '+' : '') + U.brl(v) + '</b> · ' : 'sem mudança desde ontem · ') + '<a href="#relatorios?aba=saldodia&mes=' + mes + '">ver o que mudou</a>'; })() : '') }) +
         ui.kpi({ rotulo: 'Renda comprometida', valor: r.receitas ? U.pct(r.comprometimento) : '—', icone: 'pie', nivel: r.receitas ? ui.nivelPct(r.comprometimento) : '', barra: r.receitas ? r.comprometimento : null,
           sub: 'verde até 70%, amarelo até 90%' }) +
         ui.kpi({ rotulo: 'Dívidas em aberto', valor: U.brl(div.total), icone: 'alert', nivel: div.total > 0 ? 'warn' : 'good',
