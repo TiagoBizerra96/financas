@@ -40,7 +40,15 @@
     Object.keys(exRem).forEach((id) => { if (!ex[id] || ex[id].t < exRem[id].t) { ex[id] = exRem[id]; exMudou = true; } });
     if (exMudou) ops.push({ store: 'meta', item: { id: 'excluidos', value: ex } });
     const ts = Object.assign({}, st.meta.metaTs || {}); let tsMudou = false;
-    Object.keys(remoto.meta || {}).forEach((k) => { const r = remoto.meta[k]; if ((r.t || 0) > (ts[k] || 0)) { ops.push({ store: 'meta', item: { id: k, value: r.v } }); ts[k] = r.t; tsMudou = true; } });
+    if (remoto.meta && remoto.meta.diarioMudancas) { // diário de mudanças: junta os dois aparelhos
+      const loc = st.meta.diarioMudancas || [], chave = (e) => e.t + '|' + e.id, vistos = new Set(loc.map(chave));
+      const extra = (remoto.meta.diarioMudancas.v || []).filter((e) => !vistos.has(chave(e)));
+      if (extra.length) { ops.push({ store: 'meta', item: { id: 'diarioMudancas', value: loc.concat(extra).sort((a, b) => a.t - b.t).slice(-5000) } }); }
+      const noRem = new Set((remoto.meta.diarioMudancas.v || []).map(chave)), soLocal = loc.some((e) => !noRem.has(chave(e)));
+      const novoTs = Math.max(ts.diarioMudancas || 0, remoto.meta.diarioMudancas.t || 0) + (soLocal ? 1 : 0); // +1: tem coisa só aqui → envia
+      if (novoTs !== ts.diarioMudancas) { ts.diarioMudancas = novoTs; tsMudou = true; }
+    }
+    Object.keys(remoto.meta || {}).forEach((k) => { if (k === 'diarioMudancas') return; const r = remoto.meta[k]; if ((r.t || 0) > (ts[k] || 0)) { ops.push({ store: 'meta', item: { id: k, value: r.v } }); ts[k] = r.t; tsMudou = true; } });
     if (tsMudou) ops.push({ store: 'meta', item: { id: 'metaTs', value: ts } });
     return ops;
   }
