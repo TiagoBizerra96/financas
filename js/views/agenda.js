@@ -288,13 +288,13 @@
   let aba = 'diarios', mes = null, ano = null, pessoa = 'todos', lojasPeriodo = 'mes', diarioModo = 'compras', dividaOrdem = 'fim';
 
   const ABAS = [
-    ['diarios', 'Gastos diários'], ['categorias', 'Por categoria'], ['lojas', 'Onde mais gasta'], ['pessoa', 'Por pessoa'],
+    ['saldodia', 'Saldo dia a dia'], ['diarios', 'Gastos diários'], ['categorias', 'Por categoria'], ['lojas', 'Onde mais gasta'], ['pessoa', 'Por pessoa'],
     ['mensal', '12 meses'], ['ritmo', 'Ritmo do mês'], ['anomalias', 'Fora do padrão'], ['futuro', 'Cartões: futuro'],
     ['parcelas', 'Parcelamentos'], ['dividas', 'Quitação das dívidas'], ['fixas', 'Fixas e assinaturas'],
     ['fechamento', 'Fechamento do mês'], ['anual', 'Resumo do ano'], ['metas', 'Metas'], ['atrasos', 'Atrasos'], ['cenarios', 'Cenários (simulador)'],
   ];
   const USA_PESSOA = ['diarios', 'categorias', 'lojas', 'ritmo', 'anomalias', 'futuro', 'parcelas', 'metas', 'anual'];
-  const USA_MES = ['diarios', 'categorias', 'lojas', 'pessoa', 'mensal', 'ritmo', 'anomalias', 'fixas', 'fechamento', 'metas'];
+  const USA_MES = ['saldodia', 'diarios', 'categorias', 'lojas', 'pessoa', 'mensal', 'ritmo', 'anomalias', 'fixas', 'fechamento', 'metas'];
 
   /* ---------------- utilitários ---------------- */
   const somaDias = (iso, n) => new Date(Date.parse(iso + 'T12:00:00') + n * 864e5).toISOString().slice(0, 10);
@@ -763,6 +763,46 @@
       options: { scales: { x: { stacked: true }, y: { stacked: true, ticks: { callback: (v) => v } } }, plugins: { tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + c.parsed.y } } } } }) };
   };
 
+  // 17. Saldo previsto dia a dia: o que entrou, mudou ou saiu do sistema de um dia para o outro
+  const isoLocal = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const horaLocal = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  function eventosDoMes(m) {
+    const efeito = (x) => (x && x.m === m ? (x.tp === 'receita' ? x.v : -x.v) : 0);
+    const log = (App.store.getMeta('diarioMudancas', []) || []).map((e) => ({ t: e.t, id: e.id, ds: e.ds, c: e.c, dc: e.dc, o: e.o, a: e.a, p: e.p, imp: U.round2(efeito(e.p) - efeito(e.a)) }));
+    const comLog = new Set(log.filter((e) => !e.a).map((e) => e.id));
+    // lançamentos criados antes do diário existir (ou em outro aparelho sem diário): usa a data de criação
+    const criados = st().lancamentos.filter((l) => l.criadoEm && !comLog.has(l.id) && l.mesRef === m).map((l) => ({ t: l.criadoEm, id: l.id, ds: l.descricao, c: l.cartaoId || '', dc: l.dataCompra || '', o: l.origem, a: null, p: { m: l.mesRef, v: l.valor, tp: l.tipo }, imp: U.round2(l.tipo === 'receita' ? l.valor : -l.valor), aprox: true }));
+    return log.concat(criados).filter((e) => Math.abs(e.imp) > 0.004).sort((x, y) => x.t - y.t);
+  }
+  R.saldodia = () => {
+    const hoje = U.hojeISO(), saldoAtual = F.resumoMes(mes).saldo;
+    const evs = eventosDoMes(mes);
+    const dias = []; for (let d = somaDias(hoje, -20); d <= hoje; d = somaDias(d, 1)) dias.push(d);
+    const porDia = U.groupBy(evs, (e) => isoLocal(e.t));
+    // saldo no fim de cada dia = saldo de agora − o que mudou depois daquele dia
+    const fimDia = (d) => U.round2(saldoAtual - U.sum(evs.filter((e) => isoLocal(e.t) > d), (e) => e.imp));
+    const serie = dias.map((d) => ({ d, saldo: fimDia(d), evs: porDia[d] || [] }));
+    serie.forEach((x, i) => { x.var = i ? U.round2(x.saldo - serie[i - 1].saldo) : null; });
+    const ontem = serie[serie.length - 2], hj = serie[serie.length - 1];
+    const tipoEv = (e) => (!e.a ? 'entrou' : !e.p ? 'saiu' : e.a.m !== e.p.m ? (e.p.m === mes ? 'veio de ' + U.mesLabel(e.a.m) : 'foi para ' + U.mesLabel(e.p.m)) : 'valor mudou');
+    const nomeC = (id) => { const c = st().cartoes.find((x) => x.id === id); return c ? c.nome.replace(/^Cartão\s+/i, '') : ''; };
+    const atrasada = (e) => e.dc && !e.a && (Date.parse(isoLocal(e.t)) - Date.parse(e.dc)) / 864e5 >= 3;
+    const linhaEv = (e) => '<div class="ag-item"><span class="ag-desc">' + U.esc(semParcela(e.ds) || '(sem descrição)') + ' <small class="muted">' + [nomeC(e.c), tipoEv(e) + (e.a && e.p && e.a.m === e.p.m ? ' (' + brl(e.a.v) + ' → ' + brl(e.p.v) + ')' : ''), e.dc ? 'compra de ' + U.dataBR(e.dc) : '', e.aprox ? '' : horaLocal(e.t)].filter(Boolean).join(' · ') + '</small>' +
+      (atrasada(e) ? ' <span class="pill warn" title="A compra foi feita dias antes e só agora o banco mandou">chegou atrasada</span>' : '') + '</span><span class="ag-val ' + (e.imp < 0 ? 'neg' : 'pos') + '">' + (e.imp > 0 ? '+' : '') + brl(e.imp) + '</span></div>';
+    const resumoDia = (x) => { const atr = x.evs.filter(atrasada); return x.evs.length + ' mudança(s)' + (atr.length ? ' · ' + atr.length + ' compra(s) antiga(s) que chegaram agora (' + brl(-U.sum(atr, (e) => e.imp)) + ')' : ''); };
+    const temDiario = (App.store.getMeta('diarioMudancas', []) || []).length > 0;
+    const html = '<section class="kpis">' +
+      ui.kpi({ rotulo: 'Saldo previsto de ' + U.mesLabel(mes) + ' agora', valor: brl(saldoAtual), icone: 'wallet', nivel: saldoAtual < 0 ? 'bad' : 'good', sub: 'o mesmo do Dashboard' }) +
+      ui.kpi({ rotulo: 'Ontem (' + U.dataBR(ontem.d) + ') no fim do dia', valor: brl(ontem.saldo), icone: 'calendar', nivel: ontem.saldo < 0 ? 'bad' : 'good' }) +
+      ui.kpi({ rotulo: 'Mudou de ontem para hoje', valor: (hj.var > 0 ? '+' : '') + brl(hj.var || 0), icone: hj.var < 0 ? 'down' : 'up', nivel: hj.var < -0.004 ? 'bad' : 'good', sub: resumoDia(hj) }) +
+      ui.kpi({ rotulo: 'Últimos 7 dias', valor: (() => { const v = U.round2(hj.saldo - serie[serie.length - 8].saldo); return (v > 0 ? '+' : '') + brl(v); })(), icone: 'trend', sub: U.sum(serie.slice(-7), (x) => x.evs.length) + ' mudança(s)' }) + '</section>' +
+      painel('Saldo previsto de ' + U.mesLongo(mes) + ' no fim de cada dia', canvas('chSd', 'tall') + hint('Mostra como o saldo do mês foi mudando conforme as compras dos cartões e os lançamentos entraram no sistema. Compras marcadas <b>chegou atrasada</b> foram feitas dias antes e o banco só mandou agora (o Neon, por exemplo, costuma demorar).')) +
+      painel('O que entrou no sistema em cada dia', [...serie].reverse().filter((x) => x.evs.length).map((x) => '<details class="ag-dia"' + (x.d === hoje || x.d === ontem.d ? ' open' : '') + '><summary class="ag-head" style="cursor:pointer"><b>' + U.dataBR(x.d) + ' (' + DSEM[dsem(x.d)] + ')</b><span>' + resumoDia(x) + ' · <b class="' + (x.var < 0 ? 'neg' : 'pos') + '">' + (x.var > 0 ? '+' : '') + brl(x.var || U.sum(x.evs, (e) => e.imp)) + '</b> → saldo ' + brl(x.saldo) + '</span></summary>' +
+        x.evs.slice().sort((a, b) => a.imp - b.imp).map(linhaEv).join('') + '</details>').join('') || '<p class="muted">Nada mudou neste mês nos últimos 20 dias.</p>') +
+      hint(temDiario ? 'A partir da versão 28 o sistema anota cada mudança (o que entrou, saiu, mudou de valor ou de mês). Antes disso, só dá para ver o que <b>entrou</b> (pela data em que foi criado).' : 'O sistema começa a anotar cada mudança a partir de agora. Por enquanto, os dias anteriores mostram só o que <b>entrou</b> (pela data em que foi criado) — remoções e mudanças de valor antigas não aparecem.');
+    return { html, depois: () => Ch.render('chSd', { type: 'line', data: { labels: serie.map((x) => U.dataBR(x.d).slice(0, 5)), datasets: [{ label: 'Saldo no fim do dia', data: serie.map((x) => x.saldo), borderColor: Ch.cor.accent(), tension: 0.2, pointRadius: 3, pointBackgroundColor: serie.map((x) => (x.saldo < 0 ? Ch.cor.bad() : Ch.cor.good())) }] }, options: { plugins: { legend: { display: false } } } }) };
+  };
+
   // 16. Previsão dos cenários do Simulador financeiro (sem efetivar nada)
   R.cenarios = () => {
     const sims = st().simulacoes.filter((s) => (s.itens || []).length);
@@ -804,6 +844,8 @@
   App.views.relatorios = {
     render(view, acoes) {
       if (!st().lancamentos.length) { view.innerHTML = ui.semDados(); return; }
+      const qs = new URLSearchParams((location.hash.split('?')[1] || ''));
+      if (qs.get('aba') && R[qs.get('aba')]) { aba = qs.get('aba'); if (qs.get('mes')) mes = qs.get('mes'); history.replaceState(null, '', '#relatorios'); }
       if (!mes) mes = U.mesAtual();
       if (!ano) ano = mes.slice(0, 4);
       const meses = [...new Set(F.mesesComDados().concat([U.mesAtual()]))].sort().reverse();
@@ -824,5 +866,7 @@
       if (r.depois) r.depois(view);
     },
   };
+  /** Quanto o saldo previsto do mês mudou desde o fim de ontem (para o Dashboard). */
+  App.variacaoSaldoHoje = (m) => { const hoje = U.hojeISO(); return U.round2(U.sum(eventosDoMes(m).filter((e) => isoLocal(e.t) === hoje), (e) => e.imp)); };
   App.relatorios = { catDe, pessoaDe, compras, lojaDe, textoFechamento };
 })(window.App = window.App || {});
