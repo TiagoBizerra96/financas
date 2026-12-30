@@ -767,11 +767,11 @@
   const isoLocal = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const horaLocal = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   function eventosDoMes(m) {
-    const efeito = (x) => (x && x.m === m ? (x.tp === 'receita' ? x.v : -x.v) : 0);
+    const efeito = (x) => (x && x.m === m ? (x.tp === 'receita' ? x.v : x.tp === 'debito' ? 0 : -x.v) : 0);
     const log = (App.store.getMeta('diarioMudancas', []) || []).map((e) => ({ t: e.t, id: e.id, ds: e.ds, c: e.c, dc: e.dc, o: e.o, a: e.a, p: e.p, imp: U.round2(efeito(e.p) - efeito(e.a)) }));
     const comLog = new Set(log.filter((e) => !e.a).map((e) => e.id));
     // lançamentos criados antes do diário existir (ou em outro aparelho sem diário): usa a data de criação
-    const criados = st().lancamentos.filter((l) => l.criadoEm && !comLog.has(l.id) && l.mesRef === m).map((l) => ({ t: l.criadoEm, id: l.id, ds: l.descricao, c: l.cartaoId || '', dc: l.dataCompra || '', o: l.origem, a: null, p: { m: l.mesRef, v: l.valor, tp: l.tipo }, imp: U.round2(l.tipo === 'receita' ? l.valor : -l.valor), aprox: true }));
+    const criados = st().lancamentos.filter((l) => l.criadoEm && !comLog.has(l.id) && l.mesRef === m).map((l) => ({ t: l.criadoEm, id: l.id, ds: l.descricao, c: l.cartaoId || '', dc: l.dataCompra || '', o: l.origem, a: null, p: { m: l.mesRef, v: l.valor, tp: l.tipo }, imp: U.round2(l.tipo === 'receita' ? l.valor : l.tipo === 'debito' ? 0 : -l.valor), aprox: true }));
     return log.concat(criados).filter((e) => Math.abs(e.imp) > 0.004).sort((x, y) => x.t - y.t);
   }
   R.saldodia = () => {
@@ -784,10 +784,10 @@
     const serie = dias.map((d) => ({ d, saldo: fimDia(d), evs: porDia[d] || [] }));
     serie.forEach((x, i) => { x.var = i ? U.round2(x.saldo - serie[i - 1].saldo) : null; });
     const ontem = serie[serie.length - 2], hj = serie[serie.length - 1];
-    const tipoEv = (e) => (!e.a ? 'entrou' : !e.p ? 'saiu' : e.a.m !== e.p.m ? (e.p.m === mes ? 'veio de ' + U.mesLabel(e.a.m) : 'foi para ' + U.mesLabel(e.p.m)) : 'valor mudou');
+    const tipoEv = (e) => (!e.a ? 'entrou' : !e.p ? 'saiu' : e.a.tp !== e.p.tp ? (e.p.tp === 'debito' ? 'virou débito (saiu da receita)' : 'mudou de tipo') : e.a.m !== e.p.m ? (e.p.m === mes ? 'veio de ' + U.mesLabel(e.a.m) : 'foi para ' + U.mesLabel(e.p.m)) : 'valor mudou');
     const nomeC = (id) => { const c = st().cartoes.find((x) => x.id === id); return c ? c.nome.replace(/^Cartão\s+/i, '') : ''; };
     const atrasada = (e) => e.dc && !e.a && (Date.parse(isoLocal(e.t)) - Date.parse(e.dc)) / 864e5 >= 3;
-    const linhaEv = (e) => '<div class="ag-item"><span class="ag-desc">' + U.esc(semParcela(e.ds) || '(sem descrição)') + ' <small class="muted">' + [nomeC(e.c), tipoEv(e) + (e.a && e.p && e.a.m === e.p.m ? ' (' + brl(e.a.v) + ' → ' + brl(e.p.v) + ')' : ''), e.dc ? 'compra de ' + U.dataBR(e.dc) : '', e.aprox ? '' : horaLocal(e.t)].filter(Boolean).join(' · ') + '</small>' +
+    const linhaEv = (e) => '<div class="ag-item"><span class="ag-desc">' + U.esc(semParcela(e.ds) || '(sem descrição)') + ' <small class="muted">' + [nomeC(e.c), tipoEv(e) + (e.a && e.p && e.a.m === e.p.m && e.a.tp === e.p.tp ? ' (' + brl(e.a.v) + ' → ' + brl(e.p.v) + ')' : ''), e.dc ? 'compra de ' + U.dataBR(e.dc) : '', e.aprox ? '' : horaLocal(e.t)].filter(Boolean).join(' · ') + '</small>' +
       (atrasada(e) ? ' <span class="pill warn" title="A compra foi feita dias antes e só agora o banco mandou">chegou atrasada</span>' : '') + '</span><span class="ag-val ' + (e.imp < 0 ? 'neg' : 'pos') + '">' + (e.imp > 0 ? '+' : '') + brl(e.imp) + '</span></div>';
     const resumoDia = (x) => { const atr = x.evs.filter(atrasada); return x.evs.length + ' mudança(s)' + (atr.length ? ' · ' + atr.length + ' compra(s) antiga(s) que chegaram agora (' + brl(-U.sum(atr, (e) => e.imp)) + ')' : ''); };
     const temDiario = (App.store.getMeta('diarioMudancas', []) || []).length > 0;
