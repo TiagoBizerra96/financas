@@ -111,7 +111,7 @@
       view.innerHTML = App.avisosPlanilha() +
         (vencidas.length ? '<div class="banner bad">' + ui.icon('alert') + '<div><b>' + vencidas.length + ' conta(s) vencida(s) sem pagamento</b>' + vencidas.map((c) => U.esc(c.descricao) + ' (' + U.brl(c.valor) + ')').join(', ') + '.</div></div>' : '') +
         '<section class="kpis" aria-label="Resumo do mês">' +
-        ui.kpi({ rotulo: 'Receitas do mês', valor: U.brl(cx.receitas), icone: 'wallet', sub: cx.emprestimos ? 'inclui ' + U.brl(cx.emprestimos) + ' de empréstimo' : 'salários e outras entradas' }) +
+        ui.kpi({ rotulo: 'Receitas do mês', valor: U.brl(cx.receitas), icone: 'wallet', sub: (cx.emprestimos ? 'inclui ' + U.brl(cx.emprestimos) + ' de empréstimo' : 'salários e outras entradas') + (cx.debito ? ' · + ' + U.brl(cx.debito) + ' de débito (não somado)' : '') }) +
         ui.kpi({ rotulo: 'Já recebido', valor: U.brl(cx.recebido), icone: 'check', nivel: cx.aReceber ? '' : 'good', sub: cx.aReceber ? 'a receber: ' + U.brl(cx.aReceber) : 'tudo recebido' }) +
         ui.kpi({ rotulo: 'Despesas do mês', valor: U.brl(cx.despesas), icone: 'cash', sub: contas.length + ' contas' + (cx.dividas.length ? ' (inclui dívidas do simulador)' : '') }) +
         ui.kpi({ rotulo: 'Já pago', valor: U.brl(cx.pago), icone: 'check', nivel: 'good', barra: cx.pctPago, sub: U.pct(cx.pctPago) + ' do total · ' + contas.filter((c) => c.pago).length + ' de ' + contas.length + ' quitadas' + (contas.some((c) => c.parcial) ? ' · ' + contas.filter((c) => c.parcial).length + ' parcial(is)' : '') }) +
