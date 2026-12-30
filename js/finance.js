@@ -16,6 +16,7 @@
     const g = { receita: 0, fixa: 0, cartao: 0, emprestimo: 0, variavel: 0, reserva: 0, debito: 0 };
     const cat = {};
     ls.forEach((l) => {
+      if (l.tipo === 'debitoGasto') return; // gasto com o dinheiro do débito: fica só na aba Débito
       const grupo = App.Categorias.grupoDe(l);
       g[grupo] = (g[grupo] || 0) + l.valor;
       if (l.tipo === 'despesa' && grupo !== 'reserva') cat[l.categoria] = (cat[l.categoria] || 0) + l.valor;
@@ -345,9 +346,8 @@
   F.economizado = (mes) => {
     const ini = +App.store.getMeta('reservaInicial', 0) || 0;
     const mov = U.sum(App.store.state.lancamentos.filter((l) => App.Categorias.grupoDe(l) === 'reserva' && l.situacao === 'pago'), (l) => l.valor);
-    const debs = mes ? App.store.state.lancamentos.filter((l) => l.tipo === 'debito' && l.mesRef === mes) : [];
-    const debito = U.round2(U.sum(debs, (l) => l.valor));
-    return { inicial: ini, movimentos: mov, debito, debitos: debs, total: U.round2(ini + mov + debito) };
+    const sd = F.saldoDebito ? F.saldoDebito(mes) : { entradas: [], gastos: [], entrou: 0, gasto: 0, saldo: 0 };
+    return { inicial: ini, movimentos: mov, debito: sd.saldo, debitos: sd.entradas, debEntrou: sd.entrou, debGasto: sd.gasto, total: U.round2(ini + mov + sd.saldo) };
   };
 
   /** Dados de um cartão ou empréstimo a partir dos lançamentos ligados a ele. */
