@@ -143,7 +143,9 @@
     const linhas = F.itensSimulacao(Object.assign({}, sim, { itens: alvo.map((i) => sim.itens[i]) }), meses);
     const novos = [];
     meses.forEach((m) => (linhas[m] || []).forEach((x) => {
-      const cat = x.tipo === 'receita' ? (/empr|operadora/i.test(x.descricao) ? 'Empréstimo recebido' : 'Outras receitas') : ({ fixa: 'Outras despesas fixas', variavel: 'Outras despesas', cartao: 'Cartão de crédito', emprestimo: 'Empréstimos e acordos' }[x.grupo]);
+      const deb = x.tipo === 'receita' && /empr|operadora|valor recebido/i.test(x.descricao);
+      if (deb) x = Object.assign({}, x, { tipo: 'debito', grupo: 'debito' });
+      const cat = deb ? 'Débito (dinheiro emprestado)' : x.tipo === 'receita' ? 'Outras receitas' : ({ fixa: 'Outras despesas fixas', variavel: 'Outras despesas', cartao: 'Cartão de crédito', emprestimo: 'Empréstimos e acordos' }[x.grupo]);
       novos.push({ id: 'lan-' + U.uid(), origem: 'simulacao', simulacaoId: sim.id, descricao: x.descricao, tipo: x.tipo, categoria: cat, grupo: x.grupo, valor: x.valor, mesRef: m,
         data: U.dataNoMes(m, 10), diaVenc: null, formaPagamento: x.grupo === 'cartao' ? 'Cartão de crédito' : '', cartaoId: x.cartaoId || null, situacao: 'pendente', observacoes: 'Criado pelo cenário "' + sim.nome + '"', criadoEm: Date.now(), atualizadoEm: Date.now() });
     }));
