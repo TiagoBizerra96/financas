@@ -6,7 +6,15 @@
   let filtro = null;
   const selecionados = new Set();
 
+  /** Uma vez: o "valor recebido" de empréstimo/maquininha criado pelo simulador deixa de ser receita e vira débito. */
+  App.migrarDebito = async () => {
+    if (App.store.getMeta('migracaoDebito')) return;
+    const ls = App.store.state.lancamentos.filter((l) => l.origem === 'simulacao' && l.tipo === 'receita' && (/Empréstimo recebido/i.test(l.categoria) || /valor recebido|empr[eé]stimo/i.test(l.descricao)));
+    if (ls.length) await App.store.putMany('lancamentos', ls.map((l) => Object.assign({}, l, { tipo: 'debito', categoria: 'Débito (dinheiro emprestado)', grupo: 'debito' })));
+    await App.store.setMetaSilencioso('migracaoDebito', true);
+  };
   function opcoesCategoria(tipo) {
+    if (tipo === 'debito') return ['Débito (dinheiro emprestado)'];
     return App.store.state.categorias.filter((c) => (tipo === 'receita' ? c.grupo === 'receita' : c.grupo !== 'receita')).sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => c.nome);
   }
   function form(l, duplicata) {
@@ -15,7 +23,7 @@
     l = l || { tipo: 'despesa', data: U.hojeISO(), situacao: 'pago', categoria: 'Alimentação', formaPagamento: 'Pix' };
     const mesesFat = []; for (let i = 0; i <= 13; i++) mesesFat.push(U.mesAdd(U.mesAtual(), i));
     return '<div class="form-grid">' +
-      ui.field('Tipo', ui.select('tipo', [{ v: 'despesa', t: 'Despesa' }, { v: 'receita', t: 'Receita' }], l.tipo)) +
+      ui.field('Tipo', ui.select('tipo', [{ v: 'despesa', t: 'Despesa' }, { v: 'receita', t: 'Receita' }, { v: 'debito', t: 'Débito (dinheiro emprestado — não soma na receita)' }], l.tipo)) +
       ui.field('Situação', ui.select('situacao', [{ v: 'pendente', t: 'Pendente' }, { v: 'pago', t: 'Pago / recebido' }], l.situacao)) +
       ui.field('Descrição', ui.input('descricao', l.descricao, 'required maxlength="120"'), '', 'full') +
       ui.field('Categoria', ui.select('categoria', opcoesCategoria(l.tipo), l.categoria), '<a href="#config" data-close-modal>gerenciar categorias</a>') +
@@ -150,13 +158,13 @@
       const pend = U.sum(lista.filter((l) => l.tipo === 'despesa' && l.situacao !== 'pago'), (l) => l.valor);
       const hojeISO = U.hojeISO();
       const LIM = 400;
-      const ok = (l) => (l.tipo === 'receita' ? App.F.recebida(l) : l.situacao === 'pago');
+      const ok = (l) => (l.tipo === 'receita' || l.tipo === 'debito' ? App.F.recebida(l) : l.situacao === 'pago');
       const parcial = (l) => l.tipo === 'despesa' && App.F.situacaoDe(l) === 'parcial';
       const cx = filtro.mes ? App.F.caixaMes(filtro.mes) : null;
       view.innerHTML =
         '<section class="panel"><div class="toolbar">' +
         ui.field('Mês', ui.selectMes('fMes', meses, filtro.mes, '<option value=""' + (!filtro.mes ? ' selected' : '') + '>Todos os meses</option>')) +
-        ui.field('Tipo', '<select id="fTipo" class="inp">' + [['', 'Todos'], ['despesa', 'Despesas'], ['receita', 'Receitas']].map(([v, t]) => '<option value="' + v + '"' + (filtro.tipo === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
+        ui.field('Tipo', '<select id="fTipo" class="inp">' + [['', 'Todos'], ['despesa', 'Despesas'], ['receita', 'Receitas'], ['debito', 'Débitos']].map(([v, t]) => '<option value="' + v + '"' + (filtro.tipo === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
         ui.field('Categoria', '<select id="fCat" class="inp"><option value="">Todas</option>' + cats.map((c) => '<option' + (filtro.categoria === c ? ' selected' : '') + '>' + U.esc(c) + '</option>').join('') + '</select>') +
         ui.field('Situação', '<select id="fSit" class="inp">' + [['', 'Todas'], ['pendente', 'Pendentes'], ['pago', 'Pagas']].map(([v, t]) => '<option value="' + v + '"' + (filtro.situacao === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>') +
         ui.field('Cartão', '<select id="fCar" class="inp"><option value="">Todos</option>' + st.cartoes.slice().sort((a, b) => a.nome.localeCompare(b.nome)).map((c) => '<option value="' + c.id + '"' + (filtro.cartao === c.id ? ' selected' : '') + '>' + U.esc(c.nome) + '</option>').join('') + '</select>') +
@@ -179,8 +187,8 @@
           return '<tr><td><input type="checkbox" data-sel="' + l.id + '"' + (selecionados.has(l.id) ? ' checked' : '') + ' aria-label="Selecionar"></td><td>' + U.dataBR(l.data) + (l.mesRef !== U.mesDeData(l.data) ? '<span class="sub">ref. ' + U.mesLabel(l.mesRef) + '</span>' : '') + '</td>' +
             '<td>' + U.esc(l.descricao) + '<span class="sub">' + (l.origem === 'planilha' ? 'planilha · ' + U.esc(l.fonte) : l.origem === 'simulacao' ? 'criado por simulação' : 'cadastrado aqui') + (l.observacoes ? ' · ' + U.esc(l.observacoes) : '') + '</span></td>' +
             '<td>' + U.esc(l.categoria) + '</td><td>' + U.esc(l.formaPagamento || '—') + (l.cartaoId && cartoes.get(l.cartaoId) ? '<span class="sub">' + U.esc(cartoes.get(l.cartaoId)) + '</span>' : '') + '</td>' +
-            '<td class="num ' + (l.tipo === 'receita' ? 'pos' : '') + '">' + (l.tipo === 'receita' ? '+ ' : '') + U.brl(l.valor) + '</td>' +
-            '<td><button class="chip ' + (ok(l) ? 'on' : 'off') + '" data-sit="' + l.id + '" title="Clique para alterar">' + (ok(l) ? (l.tipo === 'receita' ? 'recebido' : 'pago') : parcial(l) ? 'parcial: ' + U.brl0(App.F.valorPago(l)) : (l.tipo === 'receita' ? 'a receber' : 'pendente')) + '</button>' + (venc ? ' <span class="pill bad">vencida</span>' : '') + '</td>' +
+            '<td class="num ' + (l.tipo === 'receita' ? 'pos' : '') + '">' + (l.tipo === 'receita' || l.tipo === 'debito' ? '+ ' : '') + U.brl(l.valor) + (l.tipo === 'debito' ? '<span class="sub">débito (não soma na receita)</span>' : '') + '</td>' +
+            '<td><button class="chip ' + (ok(l) ? 'on' : 'off') + '" data-sit="' + l.id + '" title="Clique para alterar">' + (ok(l) ? (l.tipo === 'receita' || l.tipo === 'debito' ? 'recebido' : 'pago') : parcial(l) ? 'parcial: ' + U.brl0(App.F.valorPago(l)) : (l.tipo === 'receita' ? 'a receber' : 'pendente')) + '</button>' + (venc ? ' <span class="pill bad">vencida</span>' : '') + '</td>' +
             '<td class="actions" style="white-space:nowrap"><button class="btn sm" data-ed="' + l.id + '" aria-label="Editar" title="Editar">' + ui.icon('edit') + '</button><button class="btn sm" data-dup="' + l.id + '" aria-label="Duplicar" title="Duplicar">' + ui.icon('copy') + '</button><button class="btn sm danger" data-del="' + l.id + '" aria-label="Excluir">' + ui.icon('trash') + '</button></td></tr>';
         }).join('') || '<tr><td colspan="8" class="muted">Nenhum lançamento com esses filtros.</td></tr>') +
         '</tbody>' + (lista.length ? '<tfoot><tr class="total"><td></td><td colspan="4">Total (receitas − despesas)</td><td class="num">' + U.brl(rec - desp) + '</td><td colspan="2"></td></tr></tfoot>' : '') + '</table></div>' +
