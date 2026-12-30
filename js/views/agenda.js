@@ -811,14 +811,15 @@
     const pend = sims.filter((s) => !s.efetivadoEm);
     const escolhidos = cenSel === 'todos' ? pend : sims.filter((s) => s.id === cenSel);
     const base = F.projecao({ meses: 12 });
-    const com = F.projecao({ meses: 12, simulacoes: escolhidos });
+    const pend1 = (s) => (App.cenarioPendente ? App.cenarioPendente(s) : s);
+    const com = F.projecao({ meses: 12, simulacoes: escolhidos.map(pend1) });
     const acB = U.sum(base, (x) => x.saldo), acC = U.sum(com, (x) => x.saldo);
     const defB = base.filter((x) => x.saldo < 0).length, defC = com.filter((x) => x.saldo < 0).length;
     let ab = 0, ac = 0; const acumB = base.map((x) => (ab = U.round2(ab + x.saldo))), acumC = com.map((x) => (ac = U.round2(ac + x.saldo)));
-    const resumo = sims.map((s) => { const p = F.projecao({ meses: 12, simulacoes: [s] }); const a = U.sum(p, (x) => x.saldo); return { s, dif: U.round2(a - acB), def: p.filter((x) => x.saldo < 0).length, pior: p.reduce((m, x) => (x.saldo < m.saldo ? x : m), p[0]) }; });
+    const resumo = sims.map((s) => { const p = F.projecao({ meses: 12, simulacoes: [pend1(s)] }); const a = U.sum(p, (x) => x.saldo); return { s, dif: U.round2(a - acB), def: p.filter((x) => x.saldo < 0).length, pior: p.reduce((m, x) => (x.saldo < m.saldo ? x : m), p[0]) }; });
     const opcoes = [{ v: 'todos', t: 'Todos os não efetivados juntos (' + pend.length + ')' }].concat(sims.map((s) => ({ v: s.id, t: s.nome + (s.efetivadoEm ? ' (efetivado)' : '') })));
     const html = '<section class="panel no-print" style="padding:10px 16px"><label class="field" style="margin:0;max-width:420px"><span>Cenário</span>' + ui.select('relCen', opcoes, cenSel) + '</label>' +
-      hint('Só uma previsão: nada disto entra nas outras telas até você clicar em <b>Efetivar</b> no Simulador financeiro.' + (escolhidos.some((s) => s.efetivadoEm) ? ' <b>Atenção:</b> este cenário já foi efetivado, então os lançamentos dele já estão no sistema e aqui aparecem somados de novo.' : '')) + '</section>' +
+      hint('Só uma previsão: nada disto entra nas outras telas até você clicar em <b>Efetivar</b> no Simulador financeiro.' + (escolhidos.some((s) => s.itens.some((it) => it.efetivadoEm)) ? ' Itens já efetivados não entram aqui (eles já estão no sistema).' : '')) + '</section>' +
       '<section class="kpis">' +
       ui.kpi({ rotulo: 'Sobra em 12 meses — sem cenário', valor: brl(acB), icone: 'calendar', nivel: acB < 0 ? 'bad' : 'good', sub: defB + ' mês(es) com déficit' }) +
       ui.kpi({ rotulo: 'Sobra em 12 meses — com cenário', valor: brl(acC), icone: 'trend', nivel: acC < 0 ? 'bad' : 'good', sub: defC + ' mês(es) com déficit' }) +
