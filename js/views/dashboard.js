@@ -19,7 +19,7 @@
       mesNav(acoes);
       const mes = App.sel.mes;
       const r = F.resumoMes(mes), ant = F.resumoMes(U.mesAdd(mes, -1));
-      const div = F.dividasEmAberto(), eco = F.economizado(), cx = F.caixaMes(mes);
+      const div = F.dividasEmAberto(), eco = F.economizado(mes), cx = F.caixaMes(mes);
       const nivel = r.receitas || r.gastos ? F.nivel(r) : 'info';
       const futuro = U.mesDiff(U.mesAtual(), mes) > 0;
       const varPrev = +App.store.getMeta('gastoVariavelPrevisto', 0) || 0;
@@ -56,7 +56,9 @@
             sub: 'disponível ' + U.brl(lm.disponivel) + ' · usado ' + U.brl(lm.usado) + '<br>' + lm.n + ' cartão(ões)' + (lm.quando ? ' · banco em ' + U.dataHoraBR(Date.parse(lm.quando)) : ''),
             titulo: lm.itens.map((x) => x.nome + ': limite ' + U.brl(x.limite) + (x.disponivel != null ? ', disponível ' + U.brl(x.disponivel) : '')).join(' | ') }); })() +
         ui.kpi({ rotulo: 'Dinheiro guardado', valor: U.brl(eco.total), icone: 'piggy', nivel: eco.total > 0 ? 'good' : '',
-          sub: eco.total ? 'reserva informada + lançamentos de reserva' : 'informe sua reserva em <a href="#config">Configurações</a>' }) +
+          sub: eco.debito ? 'débito de ' + U.mesLabel(mes) + ': <b>' + U.brl(eco.debito) + '</b>' + (eco.debitos.length > 1 ? ' (' + eco.debitos.length + ' entradas)' : '') + '<br>reserva: ' + U.brl(U.round2(eco.inicial + eco.movimentos)) + (eco.inicial || eco.movimentos ? '' : ' · <a href="#config">informar</a>')
+            : eco.total ? 'reserva informada + lançamentos de reserva' : 'informe sua reserva em <a href="#config">Configurações</a>',
+          titulo: eco.debitos.map((l) => l.descricao + ': ' + U.brl(l.valor)).join(' | ') }) +
         ui.kpi({ rotulo: 'Evolução do saldo', valor: ant.qtd ? (r.saldo - ant.saldo > 0 ? '+' : '') + U.brl(r.saldo - ant.saldo) : '—', icone: 'trend',
           nivel: ant.qtd ? (r.saldo >= ant.saldo ? 'good' : 'bad') : '', sub: ant.qtd ? 'em relação a ' + U.mesLongo(ant.mes) + (evo != null ? ' (' + (evo >= 0 ? '+' : '') + U.pct(evo) + ')' : '') : 'sem mês anterior' }) +
         '</section>' +
