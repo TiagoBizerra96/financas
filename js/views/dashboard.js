@@ -35,7 +35,8 @@
         '<div class="banner ' + banner[0] + '">' + ui.icon(banner[0] === 'good' ? 'check' : banner[0] === 'info' ? 'info' : 'alert') + '<div><b>' + banner[1] + '</b>' + banner[2] + '</div></div>' +
         (r.variavel === 0 && !varPrev ? '<div class="banner warn">' + ui.icon('info') + '<div><b>Faltam os gastos do dia a dia</b>A planilha não tem mercado, transporte, farmácia e lazer, então a sobra aparece maior do que é. Lance esses gastos em "Contas e despesas" ou informe uma previsão mensal em <a href="#config">Configurações</a>.</div></div>' : '') +
         '<section class="kpis" aria-label="Indicadores do mês">' +
-        ui.kpi({ rotulo: 'Receita do mês', valor: U.brl(r.receitas), icone: 'wallet', sub: ui.delta(r.receitas, ant.receitas) }) +
+        ui.kpi({ rotulo: 'Receita do mês', valor: U.brl(r.receitas), icone: 'wallet', sub: ui.delta(r.receitas, ant.receitas) + (r.debito ? '<br>+ ' + U.brl(r.debito) + ' de débito (não somado)' : '') }) +
+        (r.debito ? ui.kpi({ rotulo: 'Débito (dinheiro emprestado)', valor: U.brl(r.debito), icone: 'debt', nivel: 'warn', sub: 'empréstimo / maquininha que entrou no mês — não conta como receita nem no saldo' }) : '') +
         ui.kpi({ rotulo: 'Despesas fixas', valor: U.brl(r.fixa), icone: 'house', sub: U.pct(r.receitas ? r.fixa / r.receitas : 0) + ' da renda' }) +
         ui.kpi({ rotulo: 'Cartões de crédito', valor: U.brl(r.cartao), icone: 'card', sub: U.pct(r.receitas ? r.cartao / r.receitas : 0) + ' da renda' }) +
         ui.kpi({ rotulo: 'Empréstimos e parcelamentos', valor: U.brl(r.emprestimo), icone: 'debt', sub: U.pct(r.receitas ? r.emprestimo / r.receitas : 0) + ' da renda' }) +
