@@ -41,7 +41,7 @@
     /** Grupo efetivo de um lançamento (a categoria cadastrada manda). */
     grupoDe(l) {
       if (l.tipo === 'receita') return 'receita';
-      if (l.tipo === 'debito') return 'debito'; // dinheiro de empréstimo/maquininha: não é receita nem gasto
+      if (l.tipo === 'debito' || l.tipo === 'debitoGasto') return 'debito'; // dinheiro de empréstimo/maquininha: não é receita nem gasto
       const c = App.store.state.categorias.find((x) => x.nome === l.categoria);
       return (c && c.grupo !== 'receita') ? c.grupo : (l.grupo || 'variavel');
     },
