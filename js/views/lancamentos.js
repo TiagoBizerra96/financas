@@ -150,7 +150,7 @@
       const cats = [...new Set(st.lancamentos.map((l) => l.categoria))].sort();
       const cartoes = new Map(st.cartoes.map((c) => [c.id, c.nome]));
       const busca = U.norm(filtro.busca);
-      const lista = st.lancamentos.filter((l) => (!filtro.mes || l.mesRef === filtro.mes) && (!filtro.tipo || l.tipo === filtro.tipo) && (!filtro.categoria || l.categoria === filtro.categoria) &&
+      const lista = st.lancamentos.filter((l) => l.tipo !== 'debitoGasto' && (!filtro.mes || l.mesRef === filtro.mes) && (!filtro.tipo || l.tipo === filtro.tipo) && (!filtro.categoria || l.categoria === filtro.categoria) &&
         (!filtro.situacao || (filtro.situacao === 'pago' ? l.situacao === 'pago' : l.situacao !== 'pago')) && (!filtro.cartao || l.cartaoId === filtro.cartao) &&
         (!filtro.origem || (filtro.origem === 'planilha' ? l.origem === 'planilha' : l.origem !== 'planilha')) && (!busca || U.norm(l.descricao + ' ' + l.observacoes + ' ' + l.categoria).includes(busca)))
         .sort((a, b) => (a.data === b.data ? a.descricao.localeCompare(b.descricao) : a.data < b.data ? -1 : 1));
@@ -219,6 +219,72 @@
         await App.store.putMany('lancamentos', st.lancamentos.filter((l) => ids.includes(l.id)).map((l) => Object.assign({}, l, { situacao: b.dataset.bulk, situacaoPresumida: false, atualizadoEm: Date.now() })));
         selecionados.clear();
       }));
+    },
+  };
+
+  /* ===================== Aba Débito: dinheiro emprestado e o que foi gasto com ele ===================== */
+  const DEB_FORMAS = ['Pix', 'Dinheiro', 'Cartão de débito', 'Transferência', 'Boleto', 'Outro'];
+  /** Saldo do débito até o mês (inclusive): tudo que entrou como débito − tudo que foi gasto com ele. */
+  App.F.saldoDebito = (ate) => {
+    const L = App.store.state.lancamentos, ok = (l) => !ate || (l.mesRef || '') <= ate;
+    const entradas = L.filter((l) => l.tipo === 'debito' && ok(l)), gastos = L.filter((l) => l.tipo === 'debitoGasto' && ok(l));
+    const entrou = U.round2(U.sum(entradas, (l) => l.valor)), gasto = U.round2(U.sum(gastos, (l) => l.valor));
+    return { entradas, gastos, entrou, gasto, saldo: U.round2(entrou - gasto) };
+  };
+  const catsGasto = () => App.store.state.categorias.filter((c) => c.grupo !== 'receita').map((c) => c.nome).sort((a, b) => a.localeCompare(b));
+  App.editarGastoDebito = (l) => {
+    const novo = !l; l = l || { data: U.hojeISO(), formaPagamento: 'Pix', categoria: '' };
+    const sd = App.F.saldoDebito();
+    ui.modal({ titulo: novo ? 'Gasto com o dinheiro do débito' : 'Editar gasto do débito',
+      corpo: '<p class="hint" style="margin-top:0">Saldo do débito agora: <b class="' + (sd.saldo < 0 ? 'neg' : 'pos') + '">' + U.brl(sd.saldo) + '</b>. Este gasto abate desse saldo e <b>não</b> entra nas despesas do mês.</p><div class="grid g2">' +
+        ui.field('Descrição', ui.input('descricao', l.descricao || '', 'placeholder="ex.: Pagamento da fatura Pan, mercado, conserto…"'), '', 'full') +
+        ui.field('Valor (R$)', ui.input('valor', l.valor ? U.num2(l.valor) : '', 'inputmode="decimal"')) +
+        ui.field('Data', ui.input('data', l.data || U.hojeISO(), 'type="date"')) +
+        ui.field('Categoria', ui.select('categoria', [{ v: '', t: '— escolha —' }].concat(catsGasto().map((c) => ({ v: c, t: c }))), l.categoria || '')) +
+        ui.field('Como pagou', ui.select('formaPagamento', DEB_FORMAS, l.formaPagamento || 'Pix')) +
+        ui.field('Observações', ui.input('observacoes', l.observacoes || ''), '', 'full') + '</div>',
+      botoes: [...(novo ? [] : [{ texto: 'Excluir', classe: 'danger', acao: async () => { if (!(await ui.confirmar('Excluir gasto', 'Excluir "' + U.esc(l.descricao) + '"? O valor volta para o saldo do débito.', 'Excluir', true))) return false; await App.store.remove('lancamentos', l.id); ui.toast('Gasto excluído.', 'good'); } }]),
+        { texto: 'Cancelar' },
+        { texto: 'Salvar', classe: 'primary', acao: async (m) => {
+          const v = ui.lerForm(m.body); let ok = true; const valor = U.parseValor(v.valor);
+          if (!v.descricao.trim()) { ui.erro(m.body, 'descricao', 'Informe o que foi pago.'); ok = false; }
+          if (!(valor > 0)) { ui.erro(m.body, 'valor', 'Informe o valor.'); ok = false; }
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(v.data || '')) { ui.erro(m.body, 'data', 'Data inválida.'); ok = false; }
+          if (!ok) return false;
+          const o = Object.assign({}, novo ? { id: 'lan-' + U.uid(), origem: 'manual', criadoEm: Date.now() } : l, { tipo: 'debitoGasto', grupo: 'debito', descricao: v.descricao.trim(), valor, data: v.data, mesRef: U.mesDeData(v.data),
+            categoria: v.categoria || 'Outros', formaPagamento: v.formaPagamento, observacoes: v.observacoes || '', situacao: 'pago', situacaoPresumida: false });
+          await App.store.put('lancamentos', o); ui.toast(novo ? 'Gasto lançado — abatido do débito.' : 'Gasto atualizado.', 'good');
+        } }] });
+  };
+
+  App.views.debito = {
+    render(view, acoes) {
+      acoes.innerHTML = '<button class="btn primary" id="novoGastoDeb">' + ui.icon('plus') + 'Lançar gasto</button>';
+      acoes.querySelector('#novoGastoDeb').addEventListener('click', () => App.editarGastoDebito(null));
+      const sd = App.F.saldoDebito();
+      const mesAt = U.mesAtual(), gMes = sd.gastos.filter((l) => l.mesRef === mesAt);
+      const pct = sd.entrou ? sd.gasto / sd.entrou : 0;
+      const movs = sd.entradas.map((l) => ({ l, ent: true })).concat(sd.gastos.map((l) => ({ l, ent: false }))).sort((a, b) => ((a.l.data || '') < (b.l.data || '') ? -1 : (a.l.data || '') > (b.l.data || '') ? 1 : a.ent ? -1 : 1));
+      let acc = 0; movs.forEach((x) => { acc = U.round2(acc + (x.ent ? x.l.valor : -x.l.valor)); x.saldo = acc; });
+      view.innerHTML =
+        '<div class="banner info">' + ui.icon('info') + '<div><b>Dinheiro do débito</b>Aqui fica o dinheiro que entrou como <strong>débito</strong> (empréstimo ou maquininha efetivados no simulador, ou lançados com o tipo Débito) e tudo o que foi pago com ele "por fora". Os gastos abatem do saldo — que é o mesmo valor do card <strong>Dinheiro guardado</strong> do Dashboard — e não entram nas despesas do mês.</div></div>' +
+        '<section class="kpis">' +
+        ui.kpi({ rotulo: 'Saldo do débito', valor: U.brl(sd.saldo), icone: 'piggy', nivel: sd.saldo < 0 ? 'bad' : sd.saldo > 0 ? 'good' : '', barra: sd.entrou ? Math.min(1, pct) : null, sub: sd.entrou ? U.pct(pct) + ' já usado' : 'nenhum débito ainda' }) +
+        ui.kpi({ rotulo: 'Total que entrou', valor: U.brl(sd.entrou), icone: 'wallet', sub: sd.entradas.length + ' entrada(s)' }) +
+        ui.kpi({ rotulo: 'Total gasto', valor: U.brl(sd.gasto), icone: 'cash', sub: sd.gastos.length + ' gasto(s)' }) +
+        ui.kpi({ rotulo: 'Gasto em ' + U.mesLabel(mesAt), valor: U.brl(U.sum(gMes, (l) => l.valor)), icone: 'calendar', sub: gMes.length + ' gasto(s) · <a href="#relatorios?aba=debito">ver relatório</a>' }) + '</section>' +
+        (sd.saldo < -0.004 ? '<div class="banner bad">' + ui.icon('alert') + '<div><b>Gastou mais do que entrou</b>Os gastos passaram o dinheiro do débito em ' + U.brl(-sd.saldo) + '.</div></div>' : '') +
+        '<div class="grid g2">' +
+        '<section class="panel"><div class="panel-head"><h2 style="margin:0">Entradas (débito)</h2><span class="pill good">' + U.brl(sd.entrou) + '</span></div>' +
+          (sd.entradas.length ? sd.entradas.slice().sort((a, b) => (a.data < b.data ? 1 : -1)).map((l) => '<div class="ag-item"><span class="ag-desc">' + U.esc(l.descricao) + ' <small class="muted">' + U.dataBR(l.data) + (l.origem === 'simulacao' ? ' · do simulador' : '') + (App.F.recebida(l) ? '' : ' · <span class="pill">a receber</span>') + '</small></span><span class="ag-val pos">+' + U.brl(l.valor) + '</span><button class="btn sm" data-ede="' + l.id + '" title="Editar">' + ui.icon('edit') + '</button></div>').join('')
+            : '<p class="muted">Nenhuma entrada. Efetive um empréstimo/maquininha no <a href="#simulador">Simulador financeiro</a> ou lance com o tipo <b>Débito</b> em Contas e despesas.</p>') + '</section>' +
+        '<section class="panel"><div class="panel-head"><h2 style="margin:0">Gastos com o débito</h2><span class="pill bad">' + U.brl(sd.gasto) + '</span></div>' +
+          (sd.gastos.length ? sd.gastos.slice().sort((a, b) => (a.data < b.data ? 1 : -1)).map((l) => '<div class="ag-item"><span class="ag-desc">' + U.esc(l.descricao) + ' <small class="muted">' + U.dataBR(l.data) + ' · ' + U.esc(l.categoria) + ' · ' + U.esc(l.formaPagamento || '') + '</small></span><span class="ag-val neg">−' + U.brl(l.valor) + '</span><button class="btn sm" data-edg="' + l.id + '" title="Editar">' + ui.icon('edit') + '</button></div>').join('')
+            : '<p class="muted">Nenhum gasto lançado. Clique em <b>Lançar gasto</b>.</p>') + '</section></div>' +
+        (movs.length ? '<section class="panel"><h2>Extrato do débito</h2><div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th class="num">Entrou</th><th class="num">Saiu</th><th class="num">Saldo</th></tr></thead><tbody>' +
+          movs.slice().reverse().map((x) => '<tr><td>' + U.dataBR(x.l.data) + '</td><td>' + U.esc(x.l.descricao) + '</td><td class="num pos">' + (x.ent ? U.brl(x.l.valor) : '') + '</td><td class="num neg">' + (x.ent ? '' : U.brl(x.l.valor)) + '</td><td class="num ' + (x.saldo < 0 ? 'neg' : '') + '"><b>' + U.brl(x.saldo) + '</b></td></tr>').join('') + '</tbody></table></div></section>' : '');
+      view.querySelectorAll('[data-edg]').forEach((b) => b.addEventListener('click', () => App.editarGastoDebito(App.store.state.lancamentos.find((l) => l.id === b.dataset.edg))));
+      view.querySelectorAll('[data-ede]').forEach((b) => b.addEventListener('click', () => App.editarLancamento(App.store.state.lancamentos.find((l) => l.id === b.dataset.ede))));
     },
   };
 })(window.App = window.App || {});
