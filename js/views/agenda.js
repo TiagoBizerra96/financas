@@ -291,7 +291,7 @@
     ['saldodia', 'Saldo dia a dia'], ['diarios', 'Gastos diários'], ['categorias', 'Por categoria'], ['lojas', 'Onde mais gasta'], ['pessoa', 'Por pessoa'],
     ['mensal', '12 meses'], ['ritmo', 'Ritmo do mês'], ['anomalias', 'Fora do padrão'], ['futuro', 'Cartões: futuro'],
     ['parcelas', 'Parcelamentos'], ['dividas', 'Quitação das dívidas'], ['fixas', 'Fixas e assinaturas'],
-    ['fechamento', 'Fechamento do mês'], ['anual', 'Resumo do ano'], ['metas', 'Metas'], ['atrasos', 'Atrasos'], ['cenarios', 'Cenários (simulador)'],
+    ['fechamento', 'Fechamento do mês'], ['anual', 'Resumo do ano'], ['metas', 'Metas'], ['atrasos', 'Atrasos'], ['cenarios', 'Cenários (simulador)'], ['debito', 'Gastos do débito'],
   ];
   const USA_PESSOA = ['diarios', 'categorias', 'lojas', 'ritmo', 'anomalias', 'futuro', 'parcelas', 'metas', 'anual'];
   const USA_MES = ['saldodia', 'diarios', 'categorias', 'lojas', 'pessoa', 'mensal', 'ritmo', 'anomalias', 'fixas', 'fechamento', 'metas'];
@@ -767,11 +767,11 @@
   const isoLocal = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const horaLocal = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   function eventosDoMes(m) {
-    const efeito = (x) => (x && x.m === m ? (x.tp === 'receita' ? x.v : x.tp === 'debito' ? 0 : -x.v) : 0);
+    const efeito = (x) => (x && x.m === m ? (x.tp === 'receita' ? x.v : x.tp === 'debito' || x.tp === 'debitoGasto' ? 0 : -x.v) : 0);
     const log = (App.store.getMeta('diarioMudancas', []) || []).map((e) => ({ t: e.t, id: e.id, ds: e.ds, c: e.c, dc: e.dc, o: e.o, a: e.a, p: e.p, imp: U.round2(efeito(e.p) - efeito(e.a)) }));
     const comLog = new Set(log.filter((e) => !e.a).map((e) => e.id));
     // lançamentos criados antes do diário existir (ou em outro aparelho sem diário): usa a data de criação
-    const criados = st().lancamentos.filter((l) => l.criadoEm && !comLog.has(l.id) && l.mesRef === m).map((l) => ({ t: l.criadoEm, id: l.id, ds: l.descricao, c: l.cartaoId || '', dc: l.dataCompra || '', o: l.origem, a: null, p: { m: l.mesRef, v: l.valor, tp: l.tipo }, imp: U.round2(l.tipo === 'receita' ? l.valor : l.tipo === 'debito' ? 0 : -l.valor), aprox: true }));
+    const criados = st().lancamentos.filter((l) => l.criadoEm && !comLog.has(l.id) && l.mesRef === m).map((l) => ({ t: l.criadoEm, id: l.id, ds: l.descricao, c: l.cartaoId || '', dc: l.dataCompra || '', o: l.origem, a: null, p: { m: l.mesRef, v: l.valor, tp: l.tipo }, imp: U.round2(l.tipo === 'receita' ? l.valor : l.tipo === 'debito' || l.tipo === 'debitoGasto' ? 0 : -l.valor), aprox: true }));
     return log.concat(criados).filter((e) => Math.abs(e.imp) > 0.004).sort((x, y) => x.t - y.t);
   }
   R.saldodia = () => {
@@ -801,6 +801,31 @@
         x.evs.slice().sort((a, b) => a.imp - b.imp).map(linhaEv).join('') + '</details>').join('') || '<p class="muted">Nada mudou neste mês nos últimos 20 dias.</p>') +
       hint(temDiario ? 'A partir da versão 28 o sistema anota cada mudança (o que entrou, saiu, mudou de valor ou de mês). Antes disso, só dá para ver o que <b>entrou</b> (pela data em que foi criado).' : 'O sistema começa a anotar cada mudança a partir de agora. Por enquanto, os dias anteriores mostram só o que <b>entrou</b> (pela data em que foi criado) — remoções e mudanças de valor antigas não aparecem.');
     return { html, depois: () => Ch.render('chSd', { type: 'line', data: { labels: serie.map((x) => U.dataBR(x.d).slice(0, 5)), datasets: [{ label: 'Saldo no fim do dia', data: serie.map((x) => x.saldo), borderColor: Ch.cor.accent(), tension: 0.2, pointRadius: 3, pointBackgroundColor: serie.map((x) => (x.saldo < 0 ? Ch.cor.bad() : Ch.cor.good())) }] }, options: { plugins: { legend: { display: false } } } }) };
+  };
+
+  // 18. Gastos com o dinheiro do débito
+  R.debito = () => {
+    const sd = F.saldoDebito ? F.saldoDebito() : null;
+    if (!sd || (!sd.entradas.length && !sd.gastos.length)) return { html: painel('Gastos do débito', '<p class="muted">Ainda não há débito nem gastos. Veja a aba <a href="#debito">Débito</a>.</p>') };
+    const porCat = ordenarMapa(porChave(sd.gastos, (l) => l.categoria || 'Outros', (l) => l.valor));
+    const porForma = ordenarMapa(porChave(sd.gastos, (l) => l.formaPagamento || '—', (l) => l.valor));
+    const meses = [...new Set(sd.entradas.concat(sd.gastos).map((l) => l.mesRef))].sort();
+    let acc = 0; const serie = meses.map((m) => { const e = U.sum(sd.entradas.filter((l) => l.mesRef === m), (l) => l.valor), g = U.sum(sd.gastos.filter((l) => l.mesRef === m), (l) => l.valor); acc = U.round2(acc + e - g); return { m, e: U.round2(e), g: U.round2(g), saldo: acc }; });
+    const maior = sd.gastos.slice().sort((a, b) => b.valor - a.valor)[0];
+    const html = '<section class="kpis">' + ui.kpi({ rotulo: 'Entrou de débito', valor: brl(sd.entrou), icone: 'wallet', sub: sd.entradas.length + ' entrada(s)' }) +
+      ui.kpi({ rotulo: 'Gasto com o débito', valor: brl(sd.gasto), icone: 'cash', sub: sd.gastos.length + ' gasto(s) · ' + (sd.entrou ? U.pct(sd.gasto / sd.entrou) + ' do total' : '') }) +
+      ui.kpi({ rotulo: 'Sobra do débito', valor: brl(sd.saldo), icone: 'piggy', nivel: sd.saldo < 0 ? 'bad' : 'good', sub: 'o mesmo do Dinheiro guardado' }) +
+      ui.kpi({ rotulo: 'Maior gasto', valor: maior ? brl(maior.valor) : '—', icone: 'up', sub: maior ? U.esc(maior.descricao) + ' · ' + U.dataBR(maior.data) : '' }) + '</section>' +
+      '<div class="grid g-2-1">' + painel('Entrou × gasto por mês', canvas('chDebM', 'tall')) + painel('Gastos por categoria', canvas('chDebC', 'tall')) + '</div>' +
+      '<div class="grid g2">' + painel('Por categoria', tabela([{ t: 'Categoria' }, { t: 'Valor', num: true }, { t: '%', num: true }], porCat.map(([k, v]) => tr([U.esc(k), n$(v), { v: sd.gasto ? U.pct(v / sd.gasto) : '—', num: true }])))) +
+      painel('Por forma de pagamento', tabela([{ t: 'Forma' }, { t: 'Valor', num: true }], porForma.map(([k, v]) => tr([U.esc(k), n$(v)])))) + '</div>' +
+      painel('Todos os gastos do débito', tabela([{ t: 'Data' }, { t: 'Descrição' }, { t: 'Categoria' }, { t: 'Forma' }, { t: 'Valor', num: true }],
+        sd.gastos.slice().sort((a, b) => (a.data < b.data ? 1 : -1)).map((l) => tr([U.dataBR(l.data), U.esc(l.descricao) + (l.observacoes ? ' <small class="muted">' + U.esc(l.observacoes) + '</small>' : ''), U.esc(l.categoria), U.esc(l.formaPagamento || ''), n$(l.valor)])),
+        '<tfoot><tr><th colspan="4">Total</th><th class="num">' + brl(sd.gasto) + '</th></tr></tfoot>'), '<a class="btn sm no-print" href="#debito">' + ui.icon('plus') + 'Lançar gasto</a>');
+    return { html, depois: () => {
+      Ch.render('chDebM', { type: 'bar', data: { labels: serie.map((x) => U.mesLabel(x.m)), datasets: [{ label: 'Entrou', data: serie.map((x) => x.e), backgroundColor: Ch.cor.good() }, { label: 'Gasto', data: serie.map((x) => x.g), backgroundColor: Ch.cor.bad() }, { type: 'line', label: 'Saldo', data: serie.map((x) => x.saldo), borderColor: Ch.cor.accent(), pointRadius: 3 }] } });
+      Ch.render('chDebC', { type: 'doughnut', data: { labels: porCat.map((x) => x[0]), datasets: [{ data: porCat.map((x) => x[1]), backgroundColor: Ch.paleta }] }, options: { plugins: { legend: { position: 'bottom' } } } });
+    } };
   };
 
   // 16. Previsão dos cenários do Simulador financeiro (sem efetivar nada)
