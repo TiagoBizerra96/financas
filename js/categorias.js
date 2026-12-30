@@ -6,7 +6,7 @@
   const U = App.U;
   const GRUPOS = {
     receita: 'Receita', fixa: 'Despesa fixa', cartao: 'Cartão de crédito', emprestimo: 'Empréstimo / acordo',
-    variavel: 'Despesa variável', reserva: 'Reserva / poupança',
+    variavel: 'Despesa variável', reserva: 'Reserva / poupança', debito: 'Débito (dinheiro emprestado)',
   };
 
   const PADRAO = [
@@ -41,6 +41,7 @@
     /** Grupo efetivo de um lançamento (a categoria cadastrada manda). */
     grupoDe(l) {
       if (l.tipo === 'receita') return 'receita';
+      if (l.tipo === 'debito') return 'debito'; // dinheiro de empréstimo/maquininha: não é receita nem gasto
       const c = App.store.state.categorias.find((x) => x.nome === l.categoria);
       return (c && c.grupo !== 'receita') ? c.grupo : (l.grupo || 'variavel');
     },
