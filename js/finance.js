@@ -341,10 +341,13 @@
   };
 
   /** Dinheiro guardado: reserva inicial informada + lançamentos pagos na categoria reserva. */
-  F.economizado = () => {
+  /** Dinheiro guardado: reserva informada + lançamentos de reserva + débito (empréstimo/maquininha) do mês. */
+  F.economizado = (mes) => {
     const ini = +App.store.getMeta('reservaInicial', 0) || 0;
     const mov = U.sum(App.store.state.lancamentos.filter((l) => App.Categorias.grupoDe(l) === 'reserva' && l.situacao === 'pago'), (l) => l.valor);
-    return { inicial: ini, movimentos: mov, total: U.round2(ini + mov) };
+    const debs = mes ? App.store.state.lancamentos.filter((l) => l.tipo === 'debito' && l.mesRef === mes) : [];
+    const debito = U.round2(U.sum(debs, (l) => l.valor));
+    return { inicial: ini, movimentos: mov, debito, debitos: debs, total: U.round2(ini + mov + debito) };
   };
 
   /** Dados de um cartão ou empréstimo a partir dos lançamentos ligados a ele. */
