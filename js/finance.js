@@ -13,7 +13,7 @@
   /** Resumo de um mês: totais por grupo, saldo, comprometimento e listas de contas. */
   F.resumoMes = (mes, lista) => {
     const ls = F.lancamentosDoMes(mes, lista);
-    const g = { receita: 0, fixa: 0, cartao: 0, emprestimo: 0, variavel: 0, reserva: 0 };
+    const g = { receita: 0, fixa: 0, cartao: 0, emprestimo: 0, variavel: 0, reserva: 0, debito: 0 };
     const cat = {};
     ls.forEach((l) => {
       const grupo = App.Categorias.grupoDe(l);
@@ -25,7 +25,7 @@
     const saldo = U.round2(g.receita - gastos - g.reserva);
     const despesas = ls.filter((l) => l.tipo === 'despesa');
     return {
-      mes, receitas: g.receita, fixa: g.fixa, cartao: g.cartao, emprestimo: g.emprestimo, variavel: g.variavel, reserva: g.reserva,
+      mes, receitas: g.receita, fixa: g.fixa, cartao: g.cartao, emprestimo: g.emprestimo, variavel: g.variavel, reserva: g.reserva, debito: g.debito,
       gastos, saldo, comprometimento: g.receita > 0 ? gastos / g.receita : (gastos > 0 ? Infinity : 0),
       porCategoria: Object.keys(cat).map((k) => ({ categoria: k, valor: U.round2(cat[k]) })).sort((a, b) => b.valor - a.valor),
       pagas: despesas.filter((l) => l.situacao === 'pago'), pendentes: despesas.filter((l) => l.situacao !== 'pago'),
@@ -61,7 +61,7 @@
     const despesas = U.round2(U.sum(desp, (l) => l.valor) + U.sum(div, (x) => x.valor));
     const emprestimos = U.sum(rec.filter((l) => /Empréstimo recebido/i.test(l.categoria)), (l) => l.valor);
     return { receitas, recebido, aReceber: U.round2(receitas - recebido), despesas, pago, aPagar: U.round2(despesas - pago), disponivel: U.round2(recebido - pago),
-      previsto: U.round2(receitas - despesas), emprestimos, pctPago: despesas > 0 ? pago / despesas : 1, dividas: div };
+      previsto: U.round2(receitas - despesas), emprestimos, debito: U.round2(U.sum(ls.filter((l) => l.tipo === 'debito'), (l) => l.valor)), pctPago: despesas > 0 ? pago / despesas : 1, dividas: div };
   };
 
   /** Pagamentos das dívidas do simulador que caem no mês (as que estão na projeção). Pago = pagamento registrado no mês. */
