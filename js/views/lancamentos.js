@@ -225,11 +225,16 @@
   /* ===================== Aba Débito: dinheiro emprestado e o que foi gasto com ele ===================== */
   const DEB_FORMAS = ['Pix', 'Dinheiro', 'Cartão de débito', 'Transferência', 'Boleto', 'Outro'];
   /** Saldo do débito até o mês (inclusive): tudo que entrou como débito − tudo que foi gasto com ele. */
+  /** A partir de que mês as entradas de débito contam (as anteriores já não estão mais em conta). Padrão: jan/2027. */
+  App.inicioDebito = () => App.store.getMeta('debitoInicio', '2027-01') || '2027-01';
   App.F.saldoDebito = (ate) => {
-    const L = App.store.state.lancamentos, ok = (l) => !ate || (l.mesRef || '') <= ate;
-    const entradas = L.filter((l) => l.tipo === 'debito' && ok(l)), gastos = L.filter((l) => l.tipo === 'debitoGasto' && ok(l));
+    const L = App.store.state.lancamentos, ini = App.inicioDebito(), ok = (l) => !ate || (l.mesRef || '') <= ate;
+    if (ate && ate < ini) return { entradas: [], gastos: [], antigas: [], entrou: 0, gasto: 0, saldo: 0, inicio: ini };
+    const todas = L.filter((l) => l.tipo === 'debito' && ok(l));
+    const entradas = todas.filter((l) => (l.mesRef || '') >= ini), antigas = todas.filter((l) => (l.mesRef || '') < ini);
+    const gastos = L.filter((l) => l.tipo === 'debitoGasto' && ok(l)); // todos os gastos lançados abatem (inclusive os do fim do mês anterior)
     const entrou = U.round2(U.sum(entradas, (l) => l.valor)), gasto = U.round2(U.sum(gastos, (l) => l.valor));
-    return { entradas, gastos, entrou, gasto, saldo: U.round2(entrou - gasto) };
+    return { entradas, gastos, antigas, entrou, gasto, saldo: U.round2(entrou - gasto), inicio: ini };
   };
   const catsGasto = () => App.store.state.categorias.filter((c) => c.grupo !== 'receita').map((c) => c.nome).sort((a, b) => a.localeCompare(b));
   App.editarGastoDebito = (l) => {
@@ -259,7 +264,9 @@
 
   App.views.debito = {
     render(view, acoes) {
-      acoes.innerHTML = '<button class="btn primary" id="novoGastoDeb">' + ui.icon('plus') + 'Lançar gasto</button>';
+      acoes.innerHTML = '<label class="field" style="margin:0 8px 0 0;display:inline-flex;align-items:center;gap:6px"><span style="margin:0;white-space:nowrap">Contar entradas a partir de</span><input type="month" id="debIni" value="' + App.inicioDebito() + '" style="width:auto"></label>' +
+        '<button class="btn primary" id="novoGastoDeb">' + ui.icon('plus') + 'Lançar gasto</button>';
+      acoes.querySelector('#debIni').addEventListener('change', async (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) { await App.store.setMeta('debitoInicio', e.target.value); ui.toast('Entradas de débito contam a partir de ' + U.mesLongo(e.target.value) + '.', 'good'); } });
       acoes.querySelector('#novoGastoDeb').addEventListener('click', () => App.editarGastoDebito(null));
       const sd = App.F.saldoDebito();
       const mesAt = U.mesAtual(), gMes = sd.gastos.filter((l) => l.mesRef === mesAt);
@@ -276,6 +283,7 @@
         (sd.saldo < -0.004 ? '<div class="banner bad">' + ui.icon('alert') + '<div><b>Gastou mais do que entrou</b>Os gastos passaram o dinheiro do débito em ' + U.brl(-sd.saldo) + '.</div></div>' : '') +
         '<div class="grid g2">' +
         '<section class="panel"><div class="panel-head"><h2 style="margin:0">Entradas (débito)</h2><span class="pill good">' + U.brl(sd.entrou) + '</span></div>' +
+          (sd.antigas.length ? '<p class="hint" style="margin-top:0">' + sd.antigas.length + ' entrada(s) antes de ' + U.mesLongo(sd.inicio) + ' (' + U.brl(U.sum(sd.antigas, (l) => l.valor)) + ') não contam mais: ' + sd.antigas.map((l) => U.esc(l.descricao)).join(', ') + '.</p>' : '') +
           (sd.entradas.length ? sd.entradas.slice().sort((a, b) => (a.data < b.data ? 1 : -1)).map((l) => '<div class="ag-item"><span class="ag-desc">' + U.esc(l.descricao) + ' <small class="muted">' + U.dataBR(l.data) + (l.origem === 'simulacao' ? ' · do simulador' : '') + (App.F.recebida(l) ? '' : ' · <span class="pill">a receber</span>') + '</small></span><span class="ag-val pos">+' + U.brl(l.valor) + '</span><button class="btn sm" data-ede="' + l.id + '" title="Editar">' + ui.icon('edit') + '</button></div>').join('')
             : '<p class="muted">Nenhuma entrada. Efetive um empréstimo/maquininha no <a href="#simulador">Simulador financeiro</a> ou lance com o tipo <b>Débito</b> em Contas e despesas.</p>') + '</section>' +
         '<section class="panel"><div class="panel-head"><h2 style="margin:0">Gastos com o débito</h2><span class="pill bad">' + U.brl(sd.gasto) + '</span></div>' +
